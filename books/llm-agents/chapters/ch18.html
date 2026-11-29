@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>18 CLAUDE.md와 메모리 · AgentBook</title>
-<meta name="description" content="매번 읽히는 지시 · 폴더 계층과 우선순위 · 자동 메모리와 기록 · 짧게 유지해야 하는 이유">
+<meta name="description" content="CLAUDE.md, 규칙 파일, 자동 메모리를 누가 쓰고 언제 컨텍스트에 오르는지로 구별하고, 작업 폴더와 만진 파일에서 어떤 지시 파일이 어떤 순서로 올라오는지(이어 붙이기, 압축 뒤의 복원)를 모델 없는 로더로 계산한다. MEMORY.md의 200줄·25KB 한도로 보이는 줄 수의 닫힌 식과 한글·영어의 차이, 규칙이 여럿일 때 모두 지켜질 확률의 프레셰 경계를 세운다. 작은 공개 모델로 다른 규칙의 수(0, 5, 20, 60개)와 정해 둔 규칙의 자리에 따라 규칙 하나의 준수율이 어떻게 달라지는지 재고, 지켜야 할 일을 hook과 권한에 두는 이유를 정리한다.">
 <link rel="icon" href="../../../assets/favicon.svg" type="image/svg+xml">
 <script>try { var t = localStorage.getItem("ls-theme"); } catch (e) {} document.documentElement.dataset.theme = t || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");</script>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css">
@@ -25,51 +25,1051 @@
 <script defer src="../../../assets/js/book.js"></script>
 </head>
 <body data-root="../../../" data-book="llm-agents" data-field="dl" data-chapter="ch18">
-<!-- ✎ 기획 슬롯입니다. 절 제목과 실험 질문만 정했습니다. 본문은 아직 쓰지 않았습니다.
-     집필 시 templates/textbook.html과 books/llm-agents/GUIDE.md를 참고합니다. -->
 <main class="chapter">
   <header class="chapter-hero">
     <div class="eyebrow">Chapter <span data-fill="chapter-num">18</span></div>
     <h1 data-fill="chapter-title">CLAUDE.md와 메모리</h1>
-    <p class="lead slot" data-slot="리드 문단">이 장의 중심 질문과 앞 장에서 넘어오는 이유를 적습니다.</p>
+    <p class="lead">새 세션의 모델은 어제의 대화를 기억하지 못한다. 그런데도 Claude Code는 프로젝트의 빌드 명령과 코드 규칙을 아는 듯이 일한다. 이 장은 그 지식이 어디서 와서 컨텍스트의 어디에 앉는지, 그리고 길어지면 무슨 일이 생기는지를 묻는다.</p>
     <ul class="objectives">
-      <li class="slot" data-slot="학습 목표">학습 목표 1</li>
-      <li class="slot" data-slot="학습 목표">학습 목표 2</li>
-      <li class="slot" data-slot="학습 목표">학습 목표 3</li>
+      <li>CLAUDE.md, 규칙 파일, 자동 메모리를 누가 쓰고 언제 올라오는지로 구별한다.</li>
+      <li>작업 폴더와 Claude가 만진 파일에서 어떤 지시 파일이 올라오는지 계산한다.</li>
+      <li>MEMORY.md의 한도(200줄, 25KB)로 보이는 줄 수를 계산한다.</li>
+      <li>규칙이 늘 때 한 규칙의 준수율을 재고, 지켜야 할 일을 알맞은 장치에 둔다.</li>
     </ul>
-    <p class="prereq"><b>선수 지식</b><span class="slot" data-slot="선수 지식">집필할 때 필요한 앞 장을 연결합니다.</span></p>
+    <p class="prereq"><b>선수 지식</b><a href="ch16.html">16장</a>(<a href="ch16.html#def-session">정의 16.1</a>의 세션, <a href="ch16.html#thm-stale">정리 16.4</a>의 믿을지 확인할지), <a href="ch17.html">17장</a>(<a href="ch17.html#thm-channel">정리 17.1</a>의 읽기 길, <a href="ch17.html#thm-prefix">정리 17.2</a>의 접두 회계, <a href="ch17.html#thm-guarantee">정리 17.3</a>의 금지·의무·선호), <a href="ch12.html">12장</a>(<a href="ch12.html#thm-dilute">정리 12.2</a>의 희석).</p>
+    <div class="callout tip"><strong>이 장을 읽는 법</strong><p>각 절 맨 위의 '먼저 결론' 상자만 이어 읽어도 흐름이 닿는다. 증명, 코드, 긴 목록은 접힌 상자에 두었다. 급하면 18.1, 18.4, 18.5의 결과 표를 먼저 보라.</p></div>
   </header>
+
+
+  <!-- ============================================================ 18.1 -->
   <section id="s1">
     <h2>매번 읽히는 지시</h2>
-    <p class="slot" data-slot="18.1절">이 절의 본문은 아직 작성하지 않았습니다.</p>
+    <div class="callout tip"><strong>먼저 결론</strong><p>CLAUDE.md는 하네스가 세션을 열 때마다 디스크에서 읽어 컨텍스트에 붙이는 평범한 글이다. 하네스가 보증하는 것은 그 글이 컨텍스트에 들어간다는 데까지이다. 모델이 따르는지는 보증하지 않는다.</p></div>
+
+    <p>새 세션의 컨텍스트는 비어 있다(<a href="ch16.html#def-session">정의 16.1</a>). 그러면 "테스트는 <code>make test</code>로 돌려라" 같은 말을 세션마다 되풀이해야 한다. 이 말을 파일에 적어 두고 하네스가 세션마다 붙이면 사람이 되풀이하지 않아도 된다. 그 파일이 CLAUDE.md이다.</p>
+
+    <div class="box def" id="def-instr"><div class="box-h">지시 파일</div>
+      <p><span class="term">지시 파일</span><span class="en">(instruction file)</span>은 하네스가 세션을 시작할 때 디스크에서 읽어 컨텍스트에 붙이는 글 파일이다. 붙이는 일은 하네스가 하고, 그 글에 따르는 일은 모델이 한다.</p>
+    </div>
+
+    <p>두 일이 갈린다는 것이 이 장의 모든 한계의 뿌리이다. 17장의 말로 하면 지시 파일은 컨텍스트의 글을 바꾸는 읽기 길에만 있다(<a href="ch17.html#thm-channel">정리 17.1</a>). 모델의 출력과 무관하게 적용되는 실행 길에는 닿지 않으므로, 금지·의무·선호 가운데 선호의 칸에 든다(<a href="ch17.html#thm-guarantee">정리 17.3</a>).</p>
+
+    <p>공식 문서도 같은 말을 한다. CLAUDE.md의 내용은 시스템 프롬프트가 아니라 그 뒤의 사용자 메시지로 전달된다. 그리고 이렇게 적는다(<a href="https://code.claude.com/docs/en/memory">Memory</a>, 2026년 11월 확인).</p>
+    <p>'Claude treats CLAUDE.md files and auto memory as context. They aren't enforced configuration.'</p>
+
+    <figure class="diagram scroll">
+<svg viewBox="0 0 800 320" role="img" aria-label="시작할 때의 컨텍스트. 위에서 아래로 시스템 프롬프트, 사용자 메시지로 붙는 지시 파일과 메모리 색인, 환경과 도구와 skill 설명, 첫 입력이 쌓이고 모델이 읽는다. 하네스는 글을 붙이는 데까지 보증하고 모델이 따를 확률 q는 보증하지 않는다.">
+  <rect x="30" y="16" width="380" height="46" rx="7" style="stroke:var(--border);fill:var(--surface)"/><text class="t-dim" x="220.0" y="37" text-anchor="middle" style="font-weight:600">시스템 프롬프트</text><text class="t-dim" x="220.0" y="53" text-anchor="middle">Claude Code가 정한다</text>
+  <rect x="30" y="72" width="380" height="100" rx="7" style="stroke:var(--ok);fill:color-mix(in srgb, var(--ok) 14%, transparent)"/><text class="t-dim" x="220.0" y="93" text-anchor="middle" style="font-weight:600">사용자 메시지로 붙는 글</text><text class="t-dim" x="220.0" y="110" text-anchor="middle">CLAUDE.md들 · 규칙 파일</text><text class="t-dim" x="220.0" y="127" text-anchor="middle">자동 메모리 색인 MEMORY.md</text>
+  <rect x="30" y="182" width="380" height="46" rx="7" style="stroke:var(--border);fill:var(--surface)"/><text class="t-dim" x="220.0" y="203" text-anchor="middle">환경 정보 · 도구 이름 · skill 설명</text><text class="t-dim" x="220.0" y="219" text-anchor="middle">(17장)</text>
+  <rect x="30" y="238" width="380" height="46" rx="7" style="stroke:var(--border);fill:var(--surface)"/><text class="t-dim" x="220.0" y="259" text-anchor="middle">첫 입력</text><text class="t-dim" x="220.0" y="275" text-anchor="middle">사용자가 친 글</text>
+  <rect x="580" y="100" width="190" height="74" rx="7" style="stroke:var(--accent);fill:color-mix(in srgb, var(--accent) 13%, transparent)"/><text class="t-dim" x="675.0" y="121" text-anchor="middle" style="font-weight:600">모델 M</text><text class="t-dim" x="675.0" y="138" text-anchor="middle">컨텍스트를 읽고</text><text class="t-dim" x="675.0" y="155" text-anchor="middle">출력을 낸다</text>
+  <path d="M410.0 122.0 L571.0 131.5" class="s-line"/><polygon points="580.0,132.0 570.8,136.0 571.3,127.0" style="fill:var(--text-dim)"/>
+  <text class="t-mono" x="495" y="118" text-anchor="middle">읽는다</text>
+  <rect x="440" y="196" width="330" height="38" rx="7" style="stroke:var(--ok);fill:color-mix(in srgb, var(--ok) 14%, transparent)"/><text class="t-dim" x="605" y="219" text-anchor="middle">하네스의 몫: 글을 붙인다 (보증)</text>
+  <rect x="440" y="244" width="330" height="38" rx="7" style="stroke:var(--warn);fill:color-mix(in srgb, var(--warn) 16%, transparent)"/><text class="t-dim" x="605" y="267" text-anchor="middle">모델의 몫: 그 글을 따른다 (확률 q)</text>
+</svg>
+      <figcaption><b>그림 18-1.</b> 시작할 때 컨텍스트에 오르는 것과 보증의 경계. 시스템 프롬프트 뒤에 사용자 메시지로 지시 파일과 메모리 색인이 붙는다. 하네스는 글이 들어가게 하는 데까지 보증하고(초록), 모델이 그 글을 따를 확률 \(q\)는 모델과 글에 달렸다(주황). 층의 정확한 순서는 문서가 약속하지 않으므로 그리지 않았다.</figcaption>
+    </figure>
+
+    <h3>누가 쓰고, 언제 올라오나</h3>
+    <p>지시를 담는 파일은 크게 셋이다. 쓰는 쪽(사람, Claude)과 올라오는 때(항상, 필요할 때)로 가르면 한눈에 정리된다. 이 표가 장 전체의 지도이다.</p>
+
+    <div class="table-wrap"><table>
+      <thead><tr><th></th><th>항상 올라온다 (세션 시작)</th><th>필요할 때 올라온다</th></tr></thead>
+      <tbody>
+        <tr><th>사람이 쓴다</th><td>CLAUDE.md, <code>paths</code>가 없는 규칙 파일</td><td>아래 폴더의 CLAUDE.md, <code>paths</code>가 있는 규칙 파일 (18.2)</td></tr>
+        <tr><th>Claude가 쓴다</th><td>자동 메모리의 색인 <code>MEMORY.md</code></td><td>색인이 가리키는 주제 파일 (18.3)</td></tr>
+      </tbody>
+    </table></div>
+
+    <h3>무엇을 적을까</h3>
+    <p>CLAUDE.md에 적은 글은 모든 요청에 실려 간다(18.4에서 값을 센다). 그러니 값을 치를 만한 것만 적는다.</p>
+
+    <div class="pro-con">
+      <div class="pro"><h4>적을 것</h4><ul>
+        <li>코드를 읽어도 알 수 없는 사실: 빌드·테스트 명령, 비자명한 폴더 구조</li>
+        <li>팀의 관례: 커밋 형식, 이름 짓기</li>
+        <li>항상 지키면 좋은 선호</li>
+      </ul></div>
+      <div class="con"><h4>다른 곳에 둘 것</h4><ul>
+        <li>반드시 지켜야 하는 것 → hook, 권한 (18.4)</li>
+        <li>가끔 필요한 긴 참고 문서 → skill (21장)</li>
+        <li>금방 낡는 사실 → 낡으면 믿을지 확인해야 한다 (<a href="ch16.html#thm-stale">정리 16.4</a>)</li>
+      </ul></div>
+    </div>
+
+    <details>
+      <summary>제품의 현재 동작: 알아 두면 덜 헤매는 것 (2026년 11월, 공식 문서)</summary>
+      <ul>
+        <li><code>/init</code>은 시작용 CLAUDE.md를 만든다. <code>/memory</code>는 지시 파일의 위치를 보여 주고, <code>/context all</code>의 <b>Memory files</b> 목록에서 실제로 올라온 파일을 확인한다.</li>
+        <li>CLAUDE.md가 없으면 <code>AGENTS.md</code>를 읽는다(v2.1.277 이상). 둘 다 쓰려면 CLAUDE.md 안에서 <code>@AGENTS.md</code>로 끌어온다.</li>
+        <li>CLAUDE.md의 블록 수준 HTML 주석은 컨텍스트에 주입되기 전에 제거된다. 코드 블록 안의 주석은 남는다.</li>
+        <li>4 MiB를 넘는 파일은 건너뛴다. 200줄은 권장 목표이지 잘라내는 한도가 아니다.</li>
+        <li><code>--add-dir</code>로 붙인 폴더의 CLAUDE.md는 기본으로 올라오지 않는다. <code>claudeMdExcludes</code> 설정으로 특정 파일을 뺄 수도 있다.</li>
+      </ul>
+      <p>제품의 동작은 바뀐다. 이 장의 원리(누가 붙이고 누가 따르는가)는 이 목록이 바뀌어도 변하지 않는다.</p>
+    </details>
   </section>
+  <!-- ============================================================ 18.2 -->
   <section id="s2">
     <h2>폴더 계층과 우선순위</h2>
-    <p class="slot" data-slot="18.2절">이 절의 본문은 아직 작성하지 않았습니다.</p>
+    <div class="callout tip"><strong>먼저 결론</strong><p>여러 지시 파일은 덮어쓰지 않고 이어 붙는다. '우선순위'는 규칙이 아니라 글에서의 자리이다. 두 파일이 부딪히면 하네스가 아니라 모델이 알아서 푼다.</p></div>
+
+    <h3>파일은 어디에 두나</h3>
+    <p>같은 이름의 파일이 범위를 달리해 여러 곳에 놓인다. 범위가 넓은 것부터 올라온다.</p>
+
+    <div class="table-wrap"><table>
+      <thead><tr><th>범위</th><th>위치</th><th>쓰임</th></tr></thead>
+      <tbody>
+        <tr><td>관리 정책</td><td>운영체제별 시스템 폴더(Windows는 <code>C:\Program Files\ClaudeCode\CLAUDE.md</code>)</td><td>조직 전체</td></tr>
+        <tr><td>사용자</td><td><code>~/.claude/CLAUDE.md</code></td><td>내가 쓰는 모든 프로젝트</td></tr>
+        <tr><td>프로젝트</td><td><code>./CLAUDE.md</code> 또는 <code>./.claude/CLAUDE.md</code></td><td>팀과 공유(git에 넣는다)</td></tr>
+        <tr><td>로컬</td><td><code>./CLAUDE.local.md</code></td><td>나만 쓰는 설정(<code>.gitignore</code>에 넣는다)</td></tr>
+      </tbody>
+    </table></div>
+
+    <h3>올라오는 길은 셋이다</h3>
+    <div class="flow">
+      <div><b>시작할 때</b>작업 폴더에서 위로 거슬러 올라가며 모은 파일을, 파일 시스템 루트에서 작업 폴더 순으로 이어 붙인다. 같은 폴더에서는 CLAUDE.local.md가 CLAUDE.md 뒤에 온다.</div>
+      <div><b>필요할 때</b>아래 폴더의 CLAUDE.md는 Claude가 그 폴더의 파일을 읽거나 쓰거나 고칠 때 한 번 올라온다.</div>
+      <div><b>끌어올 때</b>CLAUDE.md 안의 <code>@경로</code>가 다른 파일을 끌어온다. 4홉까지이고, 상대 경로는 작업 폴더가 아니라 그 줄을 적은 파일 기준이다.</div>
+    </div>
+
+    <p>문서는 시작할 때의 규칙을 이렇게 적는다. 작업 폴더 위의 파일은 시작할 때 올라오고, 아래 폴더의 파일은 필요할 때 올라온다. 아래 폴더의 파일은 'Claude Code loads each one once Claude reads, writes, or edits another file in that subdirectory.'이다(<a href="https://code.claude.com/docs/en/memory">Memory</a>, 2026년 11월 확인).</p>
+
+    <figure class="diagram scroll">
+<svg viewBox="0 0 800 380" role="img" aria-label="작은 저장소의 지시 파일 아홉 개. 시작할 때 올라오는 여섯 개(초록)와 해당 폴더의 파일을 만질 때 올라오는 세 개(주황). 오른쪽 막대는 올라온 낱말 수로 시작 551, api를 만지면 830, web도 만지면 982, 압축하면 551이다.">
+  <text class="t-dim" x="20" y="22" style="font-weight:600">작업 폴더: repo/</text>
+  <rect x="20" y="34" width="190" height="28" rx="6" style="stroke:var(--ok);fill:color-mix(in srgb, var(--ok) 14%, transparent)"/><text class="t-mono" x="30" y="53">~/.claude/CLAUDE.md</text>
+  <text class="t-dim" x="220" y="53">사용자</text><text class="t-mono" x="420" y="53" text-anchor="end">42</text>
+  <rect x="20" y="70" width="190" height="28" rx="6" style="stroke:var(--ok);fill:color-mix(in srgb, var(--ok) 14%, transparent)"/><text class="t-mono" x="30" y="89">CLAUDE.md</text>
+  <text class="t-dim" x="220" y="89">루트</text><text class="t-mono" x="420" y="89" text-anchor="end">310</text>
+  <rect x="20" y="106" width="190" height="28" rx="6" style="stroke:var(--ok);fill:color-mix(in srgb, var(--ok) 14%, transparent)"/><text class="t-mono" x="30" y="125">docs/build.md</text>
+  <text class="t-dim" x="220" y="125">@로 끌어옴</text><text class="t-mono" x="420" y="125" text-anchor="end">63</text>
+  <rect x="20" y="142" width="190" height="28" rx="6" style="stroke:var(--ok);fill:color-mix(in srgb, var(--ok) 14%, transparent)"/><text class="t-mono" x="30" y="161">docs/env.md</text>
+  <text class="t-dim" x="220" y="161">@로 끌어옴(2홉)</text><text class="t-mono" x="420" y="161" text-anchor="end">32</text>
+  <rect x="20" y="178" width="190" height="28" rx="6" style="stroke:var(--ok);fill:color-mix(in srgb, var(--ok) 14%, transparent)"/><text class="t-mono" x="30" y="197">.claude/rules/style.md</text>
+  <text class="t-dim" x="220" y="197">paths 없음</text><text class="t-mono" x="420" y="197" text-anchor="end">82</text>
+  <rect x="20" y="214" width="190" height="28" rx="6" style="stroke:var(--ok);fill:color-mix(in srgb, var(--ok) 14%, transparent)"/><text class="t-mono" x="30" y="233">CLAUDE.local.md</text>
+  <text class="t-dim" x="220" y="233">나만의 설정</text><text class="t-mono" x="420" y="233" text-anchor="end">22</text>
+  <rect x="20" y="250" width="190" height="28" rx="6" style="stroke:var(--warn);fill:color-mix(in srgb, var(--warn) 16%, transparent)"/><text class="t-mono" x="30" y="269">api/CLAUDE.md</text>
+  <text class="t-dim" x="220" y="269">api/ 안의 파일을 만질 때</text><text class="t-mono" x="420" y="269" text-anchor="end">152</text>
+  <rect x="20" y="286" width="190" height="28" rx="6" style="stroke:var(--warn);fill:color-mix(in srgb, var(--warn) 16%, transparent)"/><text class="t-mono" x="30" y="305">.claude/rules/api.md</text>
+  <text class="t-dim" x="220" y="305">paths: api/**/*.py</text><text class="t-mono" x="420" y="305" text-anchor="end">127</text>
+  <rect x="20" y="322" width="190" height="28" rx="6" style="stroke:var(--warn);fill:color-mix(in srgb, var(--warn) 16%, transparent)"/><text class="t-mono" x="30" y="341">web/CLAUDE.md</text>
+  <text class="t-dim" x="220" y="341">web/ 안의 파일을 만질 때</text><text class="t-mono" x="420" y="341" text-anchor="end">152</text>
+  <text class="t-dim" x="470" y="22" style="font-weight:600">올라온 글의 낱말 수</text>
+  <text class="t-dim" x="470" y="64">시작</text><rect x="470" y="72" width="106.6" height="20" rx="3" style="fill:var(--ok);opacity:0.8"/><text class="t-mono" x="584.6" y="87">551</text>
+  <text class="t-dim" x="470" y="126">api를 만짐</text><rect x="470" y="134" width="160.6" height="20" rx="3" style="fill:var(--warn);opacity:0.85"/><text class="t-mono" x="638.6" y="149">830</text>
+  <text class="t-dim" x="470" y="188">web도 만짐</text><rect x="470" y="196" width="190.0" height="20" rx="3" style="fill:var(--warn);opacity:0.85"/><text class="t-mono" x="668.0" y="211">982</text>
+  <text class="t-dim" x="470" y="250">압축한 뒤</text><rect x="470" y="258" width="106.6" height="20" rx="3" style="fill:var(--ok);opacity:0.8"/><text class="t-mono" x="584.6" y="273">551</text>
+  <text class="t-dim" x="20" y="372">초록: 시작할 때 올라옴 · 주황: 그 폴더의 파일을 Claude가 만질 때 올라옴 (오른쪽 숫자: 파일의 낱말 수)</text>
+</svg>
+      <figcaption><b>그림 18-2.</b> 작은 저장소에서 올라오는 지시 파일. 왼쪽은 파일 트리이다. 초록은 시작할 때, 주황은 Claude가 그 폴더의 파일을 만질 때 올라온다. 오른쪽은 올라온 글의 낱말 수이다(<code>memload18.py</code>의 출력). api 폴더를 만지면 830, web 폴더까지 만지면 982가 되고, 압축하면 시작 때의 551로 돌아간다.</figcaption>
+    </figure>
+
+    <h3>이어 붙이기의 성질</h3>
+    <p>그림의 움직임은 몇 가지 성질로 모인다. 이 성질은 공식 문서의 서술을 코드로 옮긴 로더(이 절 끝에 싣는다)에서 나온 것이고, Claude Code를 직접 실행해 확인한 것이 아니다.</p>
+
+    <div class="box thm" id="thm-concat"><div class="box-h">이어 붙이기의 성질</div>
+      <p>작업 폴더 \(c\)에서 시작 때 올라오는 파일의 순서열을 \(S_0(c)\)라 하자.</p>
+      <ol>
+        <li><b>시작.</b> \(S_0(c)\)는 \(c\)와 디스크의 파일만으로 정해지고 모델의 출력과 무관하다.</li>
+        <li><b>만짐.</b> Claude가 만진 파일의 열에 따라 파일이 더해진다. 이미 올라온 파일의 순서는 바뀌지 않고, 한 파일은 한 번만 올라온다.</li>
+        <li><b>압축.</b> 압축 뒤에는 \(S_0(c)\)만 디스크에서 다시 올라온다. 만져서 올라온 파일은 다시 만져야 돌아온다.</li>
+        <li><b>합치기의 값.</b> 아래 폴더 파일 \(g\)(낱말 수 \(s_g\))를 루트 파일에 합치면, \(g\)의 폴더를 만지지 않는 세션도 \(s_g\)를 낸다. 세션이 그 폴더를 만질 확률이 \(p_g\)이면 기대 낭비는 \((1-p_g)\,s_g\)이다.</li>
+      </ol>
+      <details class="proof"><summary>증명</summary>
+        <p>1~3번은 로더의 정의에서 곧바로 나온다. 시작 집합은 파일 시스템과 \(c\)의 함수이고(1), 더하기는 '없을 때만 덧붙임'이며(2), 압축은 \(S_0(c)\)를 다시 읽는 것이다(3). 코드는 무작위로 뽑은 만짐의 열 2,000개에서 순서가 바뀌거나 같은 파일이 두 번 올라온 경우를 세었고 0개였다. 4번은 기댓값의 선형성이다. 폴더를 만지지 않을 확률 \(1-p_g\)로 \(s_g\)가 헛되이 실린다.</p>
+      </details>
+    </div>
+
+    <div class="box ex" id="ex-concat"><div class="box-h">폴더별로 나누면 얼마를 아끼나</div>
+      <p>그림 18-2의 저장소에서 시작 때 올라오는 글은 551낱말이다. api 폴더의 파일 하나를 만진 세션은 api의 CLAUDE.md와 api 규칙이 더해져 830낱말이 된다. 같은 내용을 모두 루트 CLAUDE.md에 합쳐 두면 web 폴더를 건드리지 않아도 982낱말이 올라온다. 차이 152낱말(15.5%)이 이 세션에서 헛되이 실린 값이다.</p>
+    </div>
+    <p>이 계산은 17장의 '항상 올릴까, 필요할 때 읽게 할까'(<a href="ch17.html#thm-place">정리 17.4</a>)를 폴더에 적용한 것이다. 폴더별 파일은 설명 없이 위치가 곧 조건이므로 모델이 불러오지 못할 위험이 작다. 조건이 맞을 때 하네스가 올리기 때문이다.</p>
+
+    <h3>규칙 파일: 조건이 붙은 지시</h3>
+    <p><code>.claude/rules/</code>의 마크다운 파일은 폴더가 아니라 파일 이름 패턴으로 조건을 붙인다. 파일 맨 위에 <code>paths</code>를 적으면 그 패턴에 맞는 파일을 Claude가 읽거나 쓰거나 고칠 때 올라온다. <code>paths</code>가 없으면 시작할 때 올라온다.</p>
+    <p>한 가지 주의가 있다. 압축하면 조건부로 올라온 규칙은 요약에 묻히고, 다시 그 파일을 만져야 돌아온다. 문서도 압축 뒤에 꼭 남아야 하는 규칙은 <code>paths</code>를 빼거나 루트 CLAUDE.md로 옮기라고 적는다(<a href="https://code.claude.com/docs/en/context-window">Explore the context window</a>, 2026년 11월 확인).</p>
+
+    <h3>두 파일이 부딪히면</h3>
+    <div class="callout warn"><strong>흔한 오해: 아래 폴더의 파일이 위의 파일을 덮어쓴다</strong><p>덮어쓰지 않는다. 문서는 'All discovered files are concatenated into context rather than overriding each other.'라고 적는다. 작업 폴더에 가까운 파일이 나중에 읽힐 뿐이다. 서로 모순되면 'Claude may pick one arbitrarily.'이다. 사용자 파일과 프로젝트 파일 사이에도 어느 쪽이 이긴다는 규칙은 없다.</p></div>
+    <p>16장은 낡은 메모와 새 관찰이 부딪힐 때 어느 쪽을 믿을지 정하는 해소 규칙을 세웠다(<a href="ch16.html#def-conflict">정의 16.4</a>). 지시 파일에는 그런 규칙을 적용하는 코드가 없다. 해소는 모델의 출력에서 일어난다. 그래서 같은 사실은 한 곳에만 적고, 폴더별 파일은 위의 파일을 덮어쓰려 하지 말고 덧붙이는 내용만 담는다.</p>
+
+    <h3>손으로 돌려 보기</h3>
+    <p>그림 18-2의 수는 모델 없이 돌아가는 로더 <code>memload18.py</code>가 센 것이다. 표는 같은 저장소에서 Claude가 파일을 만져 가는 과정이다.</p>
+
+<div class="table-wrap"><table><thead><tr><th>단계</th><th>새로 올라온 파일</th><th class="num">파일 수</th><th class="num">낱말 수</th></tr></thead><tbody>
+<tr><td>시작</td><td>(없음)</td><td class="num">6</td><td class="num">551</td></tr>
+<tr><td>api 폴더의 파일을 만짐</td><td>api/CLAUDE.md, api 규칙</td><td class="num">8</td><td class="num">830</td></tr>
+<tr><td>같은 파일을 다시 만짐</td><td>(더해지는 것 없음)</td><td class="num">8</td><td class="num">830</td></tr>
+<tr><td>web 폴더의 파일을 만짐</td><td>web/CLAUDE.md</td><td class="num">9</td><td class="num">982</td></tr>
+<tr><td>압축</td><td>(만져서 올라온 세 개가 사라짐)</td><td class="num">6</td><td class="num">551</td></tr>
+<tr><td>api 폴더의 파일을 다시 만짐</td><td>api/CLAUDE.md, api 규칙</td><td class="num">8</td><td class="num">830</td></tr>
+</tbody></table></div>
+
+    <p>코드는 표준 라이브러리만 쓰고 Python 3.13 이상이 필요하다(<code>PurePath.full_match</code>). 실행한 파이썬은 3.14.5이고 두 번 돌린 출력이 글자까지 같았다. 공식 문서가 말하지 않아 가정한 곳(중간 폴더의 파일, 같은 폴더 안에서의 규칙 파일 자리)은 코드의 주석에 적었다.</p>
+    <details>
+      <summary>코드: memload18.py (로더, 용량 계산, 손으로 적은 기대와의 대조)</summary>
+<pre><code>"""18장 실습 1: 지시 파일이 컨텍스트에 오르는 규칙을 모델 없이 코드로 옮긴 작은 로더.
+공식 문서(2026년 11월)의 서술을 옮긴 것이다. Claude Code를 실행해 확인한 것이 아니다. 표준 라이브러리만 쓰고 Python 3.13 이상(PurePath.full_match)이 필요하다."""
+import json, posixpath, random, re
+from pathlib import PurePosixPath as P
+
+HOME, MAXHOP = P("/home/u"), 4
+LINES, KB = 200, (1000, 1024)                       # MEMORY.md는 시작 때 처음 200줄 또는 25KB 중 먼저 닿는 쪽까지만 올라온다 (KB가 1000인지 1024인지 문서에 없어 둘 다 센다)
+IMP = re.compile(r"(?&lt;![\w`])@([\w./~-]+)")         # @경로 (단어 중간의 @와 코드 조각 안은 제외)
+
+
+class Tree:                                         # 가상 파일 시스템: 경로 -&gt; 글
+    def __init__(self, files): self.f = {P(k): v for k, v in files.items()}
+    def has(self, p): return P(p) in self.f
+    def text(self, p): return self.f[P(p)]
+    def rules(self, d): return sorted(p for p in self.f if p.parent == P(d) / ".claude/rules")
+
+
+def words(t): return len(t.split())
+def code_free(t): return re.sub(r"```.*?```|`[^`\n]*`", "", t, flags=re.S)          # 코드 블록과 코드 조각 안의 @는 import가 아니다
+def paths_of(t):                                    # 규칙 파일의 frontmatter에서 paths 목록 (없으면 None = 항상 올림)
+    m = re.match(r"---\n(.*?)\n---\n", t, re.S)
+    return re.findall(r'^\s*-\s*"?([^"\n]+?)"?\s*$', m.group(1), re.M) if m and "paths:" in m.group(1) else None
+
+
+def resolve(src, ref):                              # 상대 경로는 import를 적은 파일의 폴더 기준이다 (작업 폴더가 아니다)
+    return P(posixpath.normpath(str(HOME / ref[2:]) if ref.startswith("~/") else str(P(src).parent / ref)))
+
+
+def imports(tree, path, depth=0, seen=None):        # 깊이 4홉까지, 한 파일은 한 번만 (순환해도 끝난다)
+    seen = {P(path)} if seen is None else seen; out = []
+    for m in IMP.finditer(code_free(tree.text(path))):
+        q = resolve(path, m.group(1))
+        if depth &gt;= MAXHOP or q in seen or not tree.has(q): continue
+        seen.add(q); out.append(q); out += imports(tree, q, depth + 1, seen)
+    return out
+
+
+def add(tree, state, p):                            # 파일 p와 그 import를 아직 없으면 순서대로 덧붙인다
+    if tree.has(p) and P(p) not in state:
+        state.append(P(p)); state.extend(q for q in imports(tree, p) if q not in state)
+
+
+def launch(tree, cwd):                              # 세션을 시작할 때 올라오는 파일의 순서: 사용자 -&gt; 파일 시스템 루트에서 작업 폴더까지 (폴더 안에서는 CLAUDE.md -&gt; 규칙 -&gt; CLAUDE.local.md)
+    cwd, st = P(cwd), []
+    add(tree, st, HOME / ".claude/CLAUDE.md")
+    for r in tree.rules(HOME):
+        if paths_of(tree.text(r)) is None: add(tree, st, r)
+    for d in reversed([cwd, *cwd.parents]):
+        add(tree, st, d / "CLAUDE.md"); add(tree, st, d / ".claude/CLAUDE.md")
+        for r in tree.rules(d):
+            if paths_of(tree.text(r)) is None: add(tree, st, r)
+        add(tree, st, d / "CLAUDE.local.md")
+    return st
+
+
+def touch(tree, cwd, f, st):                        # Claude가 파일 f를 읽거나 고쳤을 때: 작업 폴더 아래 f까지의 폴더 파일과, f에 맞는 path 규칙이 한 번 올라온다
+    cwd, f = P(cwd), P(f); d = f.parent
+    chain = [x for x in reversed([d, *d.parents]) if x != cwd and cwd in x.parents]    # 중간 폴더도 올리는지는 문서가 말하지 않아 올린다고 가정했다
+    for x in chain: add(tree, st, x / "CLAUDE.md"); add(tree, st, x / ".claude/CLAUDE.md"); add(tree, st, x / "CLAUDE.local.md")
+    for base in [cwd, *chain]:
+        for r in tree.rules(base):
+            ps = paths_of(tree.text(r))
+            if ps and any(f.relative_to(base).full_match(p) for p in ps if f.is_relative_to(base)): add(tree, st, r)
+    return st
+
+
+def compact(tree, cwd, st): return launch(tree, cwd)  # 압축 뒤: 시작 때 올라온 파일은 디스크에서 다시 읽고, 필요할 때 올라온 것은 요약에 묻혀 사라진다 (다시 만지면 다시 올라온다)
+
+
+def index_visible(lines, kb, max_lines=LINES):      # MEMORY.md의 줄 목록에서 시작 때 보이는 줄 수
+    n = used = 0
+    for ln in lines[:max_lines]:
+        b = len((ln + "\n").encode("utf8"))
+        if used + b &gt; kb * 25: break
+        used += b; n += 1
+    return n
+
+
+def capacity(ell, kb): return min(LINES, kb * 25 // ell)   # 모든 줄이 ell바이트(개행 포함)일 때의 닫힌 식
+
+
+def tree_demo():
+    def doc(n, head, extra=""): return f"# {head}\n" + " ".join(f"w{i}" for i in range(n)) + extra
+    return Tree({
+        "/home/u/.claude/CLAUDE.md": doc(40, "user"),
+        "/work/repo/CLAUDE.md": doc(300, "root", "\nSee @docs/build.md and `@not_an_import` here.\n```\n@docs/ignored.md\n```\n"),
+        "/work/repo/docs/build.md": doc(60, "build", "\n@env.md\n"), "/work/repo/docs/env.md": doc(30, "env"),
+        "/work/repo/CLAUDE.local.md": doc(20, "local"),
+        "/work/repo/.claude/rules/style.md": doc(80, "style"),
+        "/work/repo/.claude/rules/api.md": '---\npaths:\n  - "api/**/*.py"\n---\n' + doc(120, "api-rule"),
+        "/work/repo/not_an_import": "x", "/work/repo/docs/ignored.md": "x",       # 코드 조각과 코드 블록 안의 @는 파일이 있어도 올라오지 않아야 한다
+        "/work/repo/api/CLAUDE.md": doc(150, "api"), "/work/repo/web/CLAUDE.md": doc(150, "web"),
+        "/work/repo/api/v1/handlers.py": "code", "/work/repo/web/app.js": "code", "/work/repo/README.md": "doc"})
+
+
+def show(tree, st): return [(str(p).replace("/work/repo", "~r").replace("/home/u", "~u"), words(tree.text(p))) for p in st]
+
+
+def run():
+    out, T, R = {}, tree_demo(), "/work/repo"
+    L0 = launch(T, R); out["launch"] = show(T, L0); st = list(L0)
+    out["foo_bar"] = [str(p) for p in launch(Tree({"/foo/CLAUDE.md": "a", "/foo/bar/CLAUDE.md": "b", "/foo/bar/CLAUDE.local.md": "c", "/foo/baz/CLAUDE.md": "d"}), "/foo/bar")]
+    steps = {}
+    touch(T, R, "/work/repo/README.md", st); steps["README"] = len(st)
+    touch(T, R, "/work/repo/api/v1/handlers.py", st); steps["api"] = show(T, st)
+    n1 = len(st); touch(T, R, "/work/repo/api/v1/handlers.py", st); steps["api_again"] = len(st) - n1
+    touch(T, R, "/work/repo/web/app.js", st); steps["web"] = show(T, st)
+    st = compact(T, R, st); steps["compact"] = show(T, st)
+    touch(T, R, "/work/repo/api/v1/handlers.py", st); steps["api_after_compact"] = len(show(T, st))
+    out["steps"] = steps
+    w = lambda s: sum(words(T.text(p)) for p in s)           # 올라온 낱말 수
+    api_only = list(L0); touch(T, R, "/work/repo/api/v1/handlers.py", api_only)
+    out["words"] = dict(launch=w(L0), api_session=w(api_only), all_in_root=w(L0) + w([P(R) / "api/CLAUDE.md", P(R) / "web/CLAUDE.md", P(R) / ".claude/rules/api.md"]))
+    L1 = launch(T, "/work/repo/api"); out["launch_in_api"] = show(T, L1)
+    # 깊이 5 사슬: 4홉까지만 올라오는지, 순환이 끝나는지
+    chain = {f"/c/f{i}.md": f"@f{i + 1}.md" for i in range(7)} | {"/c/f7.md": "end", "/c/loop_a.md": "@loop_b.md", "/c/loop_b.md": "@loop_a.md", "/c/top.md": "@f0.md"}
+    CT = Tree(chain); out["hops"] = dict(chain=len(imports(CT, "/c/top.md")), loop=len(imports(CT, "/c/loop_a.md")))
+    # 성질 검사: 같은 파일을 두 번 올리지 않고, 순서가 바뀌지 않으며, 올라온 집합은 줄지 않는다 (압축 전)
+    rng, bad = random.Random(18), 0
+    files = [P(R) / x for x in ("README.md", "api/v1/handlers.py", "web/app.js", "api/CLAUDE.md")]
+    for _ in range(2000):
+        s = list(L0); prev = list(s)
+        for f in [rng.choice(files) for _ in range(rng.randint(1, 8))]:
+            touch(T, R, f, s)
+            if len(set(s)) != len(s) or s[:len(prev)] != prev: bad += 1
+            prev = list(s)
+    out["property_violations"] = bad
+    names = lambda s: [n for n, _ in show(T, s)]
+    out["checks"] = {                                         # 손으로 미리 적어 둔 기대와 견준다 (prereg18.txt의 E0)
+        "문서의 예: foo/bar에서 시작하면 foo, foo/bar, 같은 폴더의 local 순서이고 형제 폴더는 없다": out["foo_bar"] == ["/foo/CLAUDE.md", "/foo/bar/CLAUDE.md", "/foo/bar/CLAUDE.local.md"],
+        "시작 때: 사용자, 루트, import 두 홉, 규칙, local 순서이고 코드 안의 @와 하위 폴더 파일은 없다": names(L0) == ["~u/.claude/CLAUDE.md", "~r/CLAUDE.md", "~r/docs/build.md", "~r/docs/env.md", "~r/.claude/rules/style.md", "~r/CLAUDE.local.md"],
+        "api 파일을 만지면 api/CLAUDE.md와 api 규칙만 그 순서로 더해진다": names(touch(T, R, "/work/repo/api/v1/handlers.py", list(L0)))[len(L0):] == ["~r/api/CLAUDE.md", "~r/.claude/rules/api.md"],
+        "같은 파일을 다시 만져도 더해지지 않는다": steps["api_again"] == 0,
+        "압축 뒤에는 시작 때의 파일 집합으로 돌아간다": steps["compact"] == out["launch"],
+        "import는 4홉까지이고 순환은 끝난다": out["hops"] == dict(chain=4, loop=1)}
+    out["checks_pass"] = all(out["checks"].values())
+    # MEMORY.md 용량: 줄 길이별 닫힌 식과 직접 센 값이 같은지, 한글과 영어의 차이
+    mism, rows = 0, []
+    for kb in KB:
+        for ell in range(2, 400):
+            lines = ["x" * (ell - 1)] * 400
+            if index_visible(lines, kb) != capacity(ell, kb): mism += 1
+    out["capacity_mismatch"] = mism
+    for label, mk in (("영어 60자", lambda: "e" * 60), ("영어 120자", lambda: "e" * 120), ("영어 200자", lambda: "e" * 200), ("한글 30음절", lambda: "가" * 30), ("한글 42음절", lambda: "가" * 42), ("한글 60음절", lambda: "가" * 60), ("한글 100음절", lambda: "가" * 100)):
+        ln = mk(); b = len((ln + "\n").encode("utf8")); rows.append(dict(label=label, bytes=b, n1000=capacity(b, 1000), n1024=capacity(b, 1024)))
+    out["capacity_rows"] = rows; out["ell_star"] = [kb * 25 / LINES for kb in KB]
+    # 정리 17.2의 4번: 항상 올리는 s토큰의 입력 비용 s(pi_w + (n-1) pi_r)
+    pw, pr, n = 1.25, 0.05, 40
+    out["always_on"] = [dict(s=s, cost=s * (pw + (n - 1) * pr), factor=pw + (n - 1) * pr) for s in (500, 2000, 8000)]
+    return out
+
+
+if __name__ == "__main__":
+    r = run(); json.dump(r, open("out18_loader.json", "w", encoding="utf8"), ensure_ascii=False, indent=1)
+    for k, v in r.items(): print(k, "=", json.dumps(v, ensure_ascii=False))</code></pre>
+<p>출력:</p>
+<pre><code>launch = [["~u/.claude/CLAUDE.md", 42], ["~r/CLAUDE.md", 310], ["~r/docs/build.md", 63], ["~r/docs/env.md", 32], ["~r/.claude/rules/style.md", 82], ["~r/CLAUDE.local.md", 22]]
+foo_bar = ["/foo/CLAUDE.md", "/foo/bar/CLAUDE.md", "/foo/bar/CLAUDE.local.md"]
+steps = {"README": 6, "api": [["~u/.claude/CLAUDE.md", 42], ["~r/CLAUDE.md", 310], ["~r/docs/build.md", 63], ["~r/docs/env.md", 32], ["~r/.claude/rules/style.md", 82], ["~r/CLAUDE.local.md", 22], ["~r/api/CLAUDE.md", 152], ["~r/.claude/rules/api.md", 127]], "api_again": 0, "web": [["~u/.claude/CLAUDE.md", 42], ["~r/CLAUDE.md", 310], ["~r/docs/build.md", 63], ["~r/docs/env.md", 32], ["~r/.claude/rules/style.md", 82], ["~r/CLAUDE.local.md", 22], ["~r/api/CLAUDE.md", 152], ["~r/.claude/rules/api.md", 127], ["~r/web/CLAUDE.md", 152]], "compact": [["~u/.claude/CLAUDE.md", 42], ["~r/CLAUDE.md", 310], ["~r/docs/build.md", 63], ["~r/docs/env.md", 32], ["~r/.claude/rules/style.md", 82], ["~r/CLAUDE.local.md", 22]], "api_after_compact": 8}
+words = {"launch": 551, "api_session": 830, "all_in_root": 982}
+launch_in_api = [["~u/.claude/CLAUDE.md", 42], ["~r/CLAUDE.md", 310], ["~r/docs/build.md", 63], ["~r/docs/env.md", 32], ["~r/.claude/rules/style.md", 82], ["~r/CLAUDE.local.md", 22], ["~r/api/CLAUDE.md", 152]]
+hops = {"chain": 4, "loop": 1}
+property_violations = 0
+checks = {"문서의 예: foo/bar에서 시작하면 foo, foo/bar, 같은 폴더의 local 순서이고 형제 폴더는 없다": true, "시작 때: 사용자, 루트, import 두 홉, 규칙, local 순서이고 코드 안의 @와 하위 폴더 파일은 없다": true, "api 파일을 만지면 api/CLAUDE.md와 api 규칙만 그 순서로 더해진다": true, "같은 파일을 다시 만져도 더해지지 않는다": true, "압축 뒤에는 시작 때의 파일 집합으로 돌아간다": true, "import는 4홉까지이고 순환은 끝난다": true}
+checks_pass = true
+capacity_mismatch = 0
+capacity_rows = [{"label": "영어 60자", "bytes": 61, "n1000": 200, "n1024": 200}, {"label": "영어 120자", "bytes": 121, "n1000": 200, "n1024": 200}, {"label": "영어 200자", "bytes": 201, "n1000": 124, "n1024": 127}, {"label": "한글 30음절", "bytes": 91, "n1000": 200, "n1024": 200}, {"label": "한글 42음절", "bytes": 127, "n1000": 196, "n1024": 200}, {"label": "한글 60음절", "bytes": 181, "n1000": 138, "n1024": 141}, {"label": "한글 100음절", "bytes": 301, "n1000": 83, "n1024": 85}]
+ell_star = [125.0, 128.0]
+always_on = [{"s": 500, "cost": 1600.0, "factor": 3.2}, {"s": 2000, "cost": 6400.0, "factor": 3.2}, {"s": 8000, "cost": 25600.0, "factor": 3.2}]</code></pre>
+      <p>손으로 적은 기대 여섯 개(<code>checks</code>)가 모두 맞았다: 6개 중 6개. 출력의 나머지는 이 절과 18.3절의 표에 쓰였다.</p>
+    </details>
   </section>
+  <!-- ============================================================ 18.3 -->
   <section id="s3">
     <h2>자동 메모리와 기록</h2>
-    <p class="slot" data-slot="18.3절">이 절의 본문은 아직 작성하지 않았습니다.</p>
+    <div class="callout tip"><strong>먼저 결론</strong><p>CLAUDE.md는 사람이 쓰고 자동 메모리는 Claude가 쓴다. 시작할 때 올라오는 것은 한 줄짜리 색인뿐이고, 내용은 Claude가 필요하다고 보면 그때 파일 도구로 읽는다. 색인에는 한도가 있어서 넘치는 줄은 버려진다.</p></div>
+
+    <p>16장은 세션이 끝나도 남는 인계 메모를 어떻게 쓸지 다루었다. 자동 메모리(auto memory)는 그 일을 Claude가 스스로 하게 한 장치이다. Claude가 일하다가 남길 만하다고 본 것을 메모 파일로 적어 두고, 다음 세션이 그 색인을 읽는다.</p>
+
+    <h3>어떻게 생겼나</h3>
+    <div class="table-wrap"><table>
+      <thead><tr><th>항목</th><th>내용</th></tr></thead>
+      <tbody>
+        <tr><td>위치</td><td><code>~/.claude/projects/&lt;project&gt;/memory/</code>. <code>&lt;project&gt;</code>는 git 저장소에서 정해져서 같은 저장소의 worktree와 하위 폴더가 한 폴더를 같이 쓴다. git 밖이면 프로젝트 루트이다.</td></tr>
+        <tr><td>색인</td><td><code>MEMORY.md</code>. 한 줄이 메모 하나이다. 시작할 때 처음 200줄 또는 25KB 가운데 먼저 닿는 쪽까지만 올라온다.</td></tr>
+        <tr><td>주제 파일</td><td><code>user_role.md</code>, <code>feedback_testing.md</code> 같은 파일. 시작할 때는 올라오지 않고, Claude가 일반 파일 도구로 읽을 때 올라온다.</td></tr>
+        <tr><td>종류</td><td>user, feedback, project, reference 네 가지(frontmatter의 <code>type</code>).</td></tr>
+        <tr><td>범위</td><td>내 컴퓨터 안에서만 쓰인다. 다른 컴퓨터나 클라우드와 공유되지 않는다. 하위 에이전트에는 올라오지 않는다(fork는 예외).</td></tr>
+        <tr><td>끄기</td><td><code>/memory</code>의 토글(<code>autoMemoryEnabled</code>)이나 환경 변수 <code>CLAUDE_CODE_DISABLE_AUTO_MEMORY=1</code>.</td></tr>
+      </tbody>
+    </table></div>
+    <p>모두 공식 문서(<a href="https://code.claude.com/docs/en/memory">Memory</a>, 2026년 11월 확인)의 서술이다. 문서는 한도를 넘겨 쓰면 쓰기는 성공하지만 Claude에게 색인을 다시 쓰라는 오류가 돌아가고, 한도 뒤는 다음에 불러올 때 버려진다고 적는다. 이 한도는 <code>MEMORY.md</code>에만 걸리고 CLAUDE.md에는 걸리지 않는다.</p>
+
+    <figure class="diagram scroll">
+<svg viewBox="0 0 800 360" role="img" aria-label="자동 메모리의 구조. 왼쪽은 MEMORY.md의 줄들이고 앞쪽만 시작할 때 컨텍스트에 오르고 한도 뒤의 줄은 버려진다. 오른쪽은 주제 파일들이고 색인의 줄이 가리키며 Claude가 열기로 할 때만 읽힌다.">
+  <text class="t-dim" x="20" y="20" style="font-weight:600">MEMORY.md (색인: 한 줄에 메모 하나)</text>
+  <rect x="20" y="32" width="330" height="17" rx="3" style="fill:color-mix(in srgb, var(--ok) 20%, transparent);stroke:var(--ok)"/><text class="t-mono" x="30" y="45">1  - [제목](파일.md) — 한 줄 설명</text>
+  <rect x="20" y="52" width="330" height="17" rx="3" style="fill:color-mix(in srgb, var(--ok) 20%, transparent);stroke:var(--ok)"/><text class="t-mono" x="30" y="65">2  - [제목](파일.md) — 한 줄 설명</text>
+  <rect x="20" y="72" width="330" height="17" rx="3" style="fill:color-mix(in srgb, var(--ok) 20%, transparent);stroke:var(--ok)"/><text class="t-mono" x="30" y="85">3  - [제목](파일.md) — 한 줄 설명</text>
+  <rect x="20" y="92" width="330" height="17" rx="3" style="fill:color-mix(in srgb, var(--ok) 20%, transparent);stroke:var(--ok)"/><text class="t-mono" x="30" y="105">4  - [제목](파일.md) — 한 줄 설명</text>
+  <rect x="20" y="112" width="330" height="17" rx="3" style="fill:color-mix(in srgb, var(--ok) 20%, transparent);stroke:var(--ok)"/><text class="t-mono" x="30" y="125">5  - [제목](파일.md) — 한 줄 설명</text>
+  <rect x="20" y="132" width="330" height="17" rx="3" style="fill:color-mix(in srgb, var(--ok) 20%, transparent);stroke:var(--ok)"/><text class="t-mono" x="30" y="145">6  - [제목](파일.md) — 한 줄 설명</text>
+  <rect x="20" y="152" width="330" height="17" rx="3" style="fill:color-mix(in srgb, var(--ok) 20%, transparent);stroke:var(--ok)"/><text class="t-mono" x="30" y="165">7  - [제목](파일.md) — 한 줄 설명</text>
+  <rect x="20" y="172" width="330" height="17" rx="3" style="fill:color-mix(in srgb, var(--ok) 20%, transparent);stroke:var(--ok)"/><text class="t-mono" x="30" y="185">8  - [제목](파일.md) — 한 줄 설명</text>
+  <rect x="20" y="192" width="330" height="17" rx="3" style="fill:color-mix(in srgb, var(--ok) 20%, transparent);stroke:var(--ok)"/><text class="t-mono" x="30" y="205">9  - [제목](파일.md) — 한 줄 설명</text>
+  <rect x="20" y="212" width="330" height="17" rx="3" style="fill:color-mix(in srgb, var(--ok) 20%, transparent);stroke:var(--ok)"/><text class="t-mono" x="30" y="225">10  - [제목](파일.md) — 한 줄 설명</text>
+  <rect x="20" y="246" width="330" height="17" rx="3" style="fill:var(--surface);stroke:var(--border);opacity:0.7"/><text class="t-mono" x="30" y="259">… (한도 밖)</text>
+  <rect x="20" y="266" width="330" height="17" rx="3" style="fill:var(--surface);stroke:var(--border);opacity:0.7"/><text class="t-mono" x="30" y="279">… (한도 밖)</text>
+  <rect x="20" y="286" width="330" height="17" rx="3" style="fill:var(--surface);stroke:var(--border);opacity:0.7"/><text class="t-mono" x="30" y="299">… (한도 밖)</text>
+  <rect x="20" y="306" width="330" height="17" rx="3" style="fill:var(--surface);stroke:var(--border);opacity:0.7"/><text class="t-mono" x="30" y="319">… (한도 밖)</text>
+  <path d="M12 238 H358" class="s-line" stroke-dasharray="5 4"/><text class="t-dim" x="364" y="242">앞 200줄 또는 25KB</text>
+  <text class="t-dim" x="20" y="346">초록: 시작할 때 컨텍스트에 오른다 · 회색: 다음 불러오기에서 버려진다</text>
+  <rect x="520" y="60" width="250" height="56" rx="7" style="stroke:var(--accent);fill:color-mix(in srgb, var(--accent) 13%, transparent)"/><text class="t-dim" x="645.0" y="81" text-anchor="middle" style="font-weight:600">user_role.md</text><text class="t-dim" x="645.0" y="98" text-anchor="middle">type: user</text>
+  <rect x="520" y="140" width="250" height="56" rx="7" style="stroke:var(--accent);fill:color-mix(in srgb, var(--accent) 13%, transparent)"/><text class="t-dim" x="645.0" y="161" text-anchor="middle" style="font-weight:600">feedback_testing.md</text><text class="t-dim" x="645.0" y="178" text-anchor="middle">type: feedback</text>
+  <rect x="520" y="220" width="250" height="56" rx="7" style="stroke:var(--accent);fill:color-mix(in srgb, var(--accent) 13%, transparent)"/><text class="t-dim" x="645.0" y="241" text-anchor="middle" style="font-weight:600">project_deadline.md</text><text class="t-dim" x="645.0" y="258" text-anchor="middle">type: project</text>
+  <path d="M358.0 62.0 L511.1 86.6" class="s-line" stroke-dasharray="6 4"/><polygon points="520.0,88.0 510.4,91.0 511.8,82.1" style="fill:var(--text-dim)"/>
+  <path d="M358.0 112.0 L511.5 165.1" class="s-line" stroke-dasharray="6 4"/><polygon points="520.0,168.0 510.0,169.3 513.0,160.8" style="fill:var(--text-dim)"/>
+  <path d="M358.0 172.0 L511.9 244.2" class="s-line" stroke-dasharray="6 4"/><polygon points="520.0,248.0 509.9,248.3 513.8,240.1" style="fill:var(--text-dim)"/>
+  <text class="t-dim" x="560" y="304" text-anchor="middle">Claude가 줄을 보고 열기로 하면</text><text class="t-dim" x="560" y="321" text-anchor="middle">파일 도구로 읽는다 (그때 컨텍스트에 오름)</text>
+</svg>
+      <figcaption><b>그림 18-3.</b> 자동 메모리의 구조. 색인의 앞쪽(초록)만 시작할 때 올라오고, 한도 밖의 줄(회색)은 다음 불러오기에서 버려진다. 주제 파일은 Claude가 색인의 한 줄을 보고 열기로 정할 때만 컨텍스트에 오른다.</figcaption>
+    </figure>
+
+    <h3>색인에는 몇 줄이 들어가나</h3>
+    <p>한도가 200줄이니 200개의 메모가 보일 것 같지만, 바이트 한도가 먼저 닿는 경우가 많다. 특히 한글은 한 음절이 UTF-8에서 3바이트라 같은 글자 수에 영어보다 3배 가깝게 바이트를 쓴다.</p>
+
+    <div class="box thm" id="thm-index"><div class="box-h">색인의 용량</div>
+      <p>색인의 모든 줄이 \(\ell\)바이트(개행 포함)이고 바이트 한도가 \(B\)라 하자. 시작할 때 보이는 줄 수는</p>
+      <div class="formula" id="eq-cap">\[ N(\ell)=\min\!\bigl(200,\ \lfloor B/\ell\rfloor\bigr) \]</div>
+      <p>이다. \(\ell\le B/200\)이면 줄 수 한도가, 그보다 길면 바이트 한도가 먼저 닿는다. 25KB가 25,000바이트이면 경계는 \(\ell^{*}=125\), 25,600바이트이면 128이다. 따라서 한 줄이 한글이면 41~42음절, 영어이면 124~127글자를 넘을 때부터 200줄을 채우지 못한다.</p>
+      <details class="proof"><summary>증명</summary>
+        <p>줄이 앞에서부터 차례로 올라오고 한도에 닿으면 멈춘다고 하자(줄을 반으로 자르지 않는다고 가정한다). \(n\)줄의 바이트는 \(n\ell\)이므로 \(n\ell\le B\)인 가장 큰 \(n\)은 \(\lfloor B/\ell\rfloor\)이고, 줄 수는 200을 넘지 못한다. \(B/\ell\ge200\)은 \(\ell\le B/200\)과 같다. 한글 \(x\)음절의 한 줄은 \(3x+1\)바이트이므로 \(3x+1\le125\)에서 \(x\le41\), \(3x+1\le128\)에서 \(x\le42\)이다. 영어는 \(x+1\le125\), \(x+1\le128\)에서 124, 127이다. 코드는 \(\ell=2,\dots,399\)와 두 \(B\)에서 직접 센 값과 식의 값이 달랐던 경우를 0개 찾았다.</p>
+      </details>
+    </div>
+
+<div class="table-wrap"><table><thead><tr><th>한 줄</th><th class="num">바이트(개행 포함)</th><th class="num">보이는 줄 (25,000B)</th><th class="num">보이는 줄 (25,600B)</th></tr></thead><tbody>
+<tr><td>영어 60자</td><td class="num">61</td><td class="num">200</td><td class="num">200</td></tr>
+<tr><td>영어 120자</td><td class="num">121</td><td class="num">200</td><td class="num">200</td></tr>
+<tr><td>영어 200자</td><td class="num">201</td><td class="num">124</td><td class="num">127</td></tr>
+<tr><td>한글 30음절</td><td class="num">91</td><td class="num">200</td><td class="num">200</td></tr>
+<tr><td>한글 42음절</td><td class="num">127</td><td class="num">196</td><td class="num">200</td></tr>
+<tr><td>한글 60음절</td><td class="num">181</td><td class="num">138</td><td class="num">141</td></tr>
+<tr><td>한글 100음절</td><td class="num">301</td><td class="num">83</td><td class="num">85</td></tr>
+</tbody></table></div>
+
+    <p>한글 60음절 줄만 쌓이면 시작할 때 138~141줄만 보인다. 나머지 메모는 색인에 적혀 있어도 모델은 모른다. 한글로 색인을 쓴다면 한 줄을 41음절 안쪽으로 줄이는 것이 한도를 지키는 가장 쉬운 길이다.</p>
+
+    <h3>색인 한 줄이 곧 열쇠이다</h3>
+    <p>주제 파일을 열지 말지는 모델이 색인 한 줄만 보고 정한다. 그 줄에 과제와 이어지는 말이 없으면 파일은 있어도 닿지 못한다. 11장에서 청크가 이름을 잃으면 이름으로 찾을 수 없었던 것과 같은 이치이다.</p>
+    <div class="table-wrap"><table>
+      <thead><tr><th></th><th>색인 줄</th></tr></thead>
+      <tbody>
+        <tr><td>열쇠가 없다</td><td><code>- [테스트](testing.md) — 테스트 메모</code></td></tr>
+        <tr><td>열쇠가 있다</td><td><code>- [테스트](testing.md) — 결제 코드를 고칠 때 읽기: 실제 DB로 돌리고 모의 객체는 쓰지 않는다</code></td></tr>
+      </tbody>
+    </table></div>
+    <p>이는 이 책의 권고이고 실험으로 잰 것은 아니다. 색인 줄이 열기를 얼마나 이끄는지는 이 장의 실험 슬롯 2에 남겼다.</p>
+
+    <h3>메모는 주장이다</h3>
+    <p>Claude가 쓴 메모는 쓴 때의 관찰이다. 파일 이름이나 함수 이름을 담은 메모는 그 뒤에 코드가 바뀌었을 수 있다. 16장의 문턱(<a href="ch16.html#thm-stale">정리 16.4</a>)이 그대로 적용된다. 메모가 낡았을 확률이 확인 비용 대 틀렸을 때의 손실 비율을 넘으면 믿기 전에 확인한다.</p>
+    <p>하나만 더 구별한다. 대화 전체는 <code>~/.claude/projects/</code>의 JSONL 세션 기록으로 남지만 이것은 재개(resume)에 쓰이고, 새 세션의 컨텍스트에 자동으로 오르지 않는다(<a href="ch17.html">17장</a>). 새 세션으로 건너가는 것은 대화 기록이 아니라 지시 파일과 메모리 색인이다.</p>
+
+    <div class="callout agent"><strong>어디에 맡길까</strong><p>사람이 정해 주는 규칙은 CLAUDE.md에, 작업하며 알게 된 사실은 자동 메모리에 맡긴다. 팀이 함께 알아야 하는 것은 자동 메모리가 아니라 git에 들어가는 CLAUDE.md에 있어야 한다. 자동 메모리는 내 컴퓨터 밖으로 나가지 않기 때문이다.</p></div>
   </section>
+  <!-- ============================================================ 18.4 -->
   <section id="s4">
     <h2>짧게 유지해야 하는 이유</h2>
-    <p class="slot" data-slot="18.4절">이 절의 본문은 아직 작성하지 않았습니다.</p>
+    <div class="callout tip"><strong>먼저 결론</strong><p>지시 파일이 길어지면 세 가지가 나빠진다. 비용은 확실히 늘고, 한 규칙이 지켜질 확률은 떨어질 수 있으며, 규칙끼리 부딪힐 길이 많아진다. 반드시 지켜야 하는 일은 길게 쓰지 말고 다른 장치로 옮긴다.</p></div>
+
+    <h3>첫째, 값은 쓰든 안 쓰든 낸다</h3>
+    <p>CLAUDE.md는 모든 요청에 실려 간다. 접두 캐시를 쓰면 싸지지만 공짜는 아니다. 17장의 회계(<a href="ch17.html#thm-prefix">정리 17.2</a>)에 따르면 \(s\)토큰은 세션의 요청이 \(n\)번일 때 입력 비용을 \(s\,(\pi_w+(n-1)\pi_r)\)만큼 늘린다.</p>
+
+<div class="table-wrap"><table><thead><tr><th class="num">지시 파일의 크기(토큰)</th><th class="num">캐시 없이 (n=40)</th><th class="num">캐시를 쓰면 (n=40)</th></tr></thead><tbody>
+<tr><td class="num">500</td><td class="num">20,000</td><td class="num">1,600</td></tr>
+<tr><td class="num">2,000</td><td class="num">80,000</td><td class="num">6,400</td></tr>
+<tr><td class="num">8,000</td><td class="num">320,000</td><td class="num">25,600</td></tr>
+</tbody></table></div>
+
+    <p>쓰기 가격 \(\pi_w=1.25\), 읽기 가격 \(\pi_r=0.05\)(17장에서 확인한 Opus 5.5·Sonnet 5.5의 값), \(n=40\)이면 곱하는 값이 3.2이다. 2,000토큰짜리 파일은 입력 6,400토큰어치를 낸다. 이 값은 그 규칙이 이번 세션에 필요했든 아니든 같다. 값은 규칙 수에 정비례하고, 규칙 하나하나의 쓸모와는 관계가 없다.</p>
+
+    <h3>둘째, 한 규칙이 지켜질 확률이 떨어질 수 있다</h3>
+    <p>공식 문서는 한 문장으로 경고한다. 'Longer files consume more context and reduce adherence.' 또 파일마다 200줄 아래를 목표로 하라고 권한다(<a href="https://code.claude.com/docs/en/memory">Memory</a>, 2026년 11월 확인).</p>
+    <p>외부 연구도 같은 방향이다. 지시가 많아질수록 따르는 정도가 떨어진다는 것이다.</p>
+    <ul>
+      <li><a href="https://arxiv.org/abs/2507.11538">IFScale</a>(Jaroslawicz 외, 2025)는 업무 보고서에 키워드 500개를 넣으라는 지시로 20개 모델을 쟀다. 지시 밀도가 높아질수록 성능이 떨어지고, 가장 좋은 모델도 500개에서 68%에 그쳤으며, 앞쪽 지시를 더 잘 지키는 편향이 있었다(초록으로 확인, 2026-11).</li>
+      <li><a href="https://arxiv.org/abs/2602.11988">Evaluating AGENTS.md</a>(Gloaguen 외, 2026)는 저장소 수준의 컨텍스트 파일이 코딩 에이전트에 도움이 되는지 재었다. 초록은 'providing context files does not generally improve task success rates, while increasing inference cost by over 20% on average'라고 적고, 저장소 개요는 도움이 되지 않았다고 한다(초록으로 확인, 2026-11).</li>
+    </ul>
+    <p>두 연구는 이 장의 설정과 다르다. 앞의 것은 키워드 포함 지시이고 뒤의 것은 저장소 파일 전체의 효과이다. 한 규칙을 둘러싼 다른 규칙의 수만 바꾸어 재는 것은 18.5절에서 한다.</p>
+
+    <p>이론으로 말할 수 있는 것은 적다. 한 과제에 \(m\)개의 규칙이 적용될 때 모두 지켜질 확률은 아래처럼 묶인다.</p>
+
+    <div class="box thm" id="thm-comply"><div class="box-h">규칙이 여럿일 때 모두 지켜질 확률</div>
+      <p>한 과제에 \(m\)개의 규칙이 적용되고, 규칙 \(i\)가 지켜질 확률이 \(q_i\)라 하자. 모두 지켜질 확률 \(P\)는 규칙들 사이의 의존이 어떻든</p>
+      <div class="formula" id="eq-frechet">\[ \max\!\Bigl(0,\ 1-\sum_{i=1}^{m}(1-q_i)\Bigr)\ \le\ P\ \le\ \min_i q_i \]</div>
+      <p>를 만족한다. 규칙들이 독립이면 \(P=\prod_i q_i\)이고 \(q_i=q\)이면 \(q^m\)이다. 한 규칙을 둘러싼 규칙의 수가 \(q_i\) 자체를 바꾸는지는 이 식이 말하지 않는다.</p>
+      <details class="proof"><summary>증명</summary>
+        <p>위쪽: 모두 지켜지면 \(i\)번째 규칙도 지켜지므로 \(P\le q_i\)이다. 아래쪽: 규칙 \(i\)가 어겨질 사건의 합집합의 확률은 \(\sum_i(1-q_i)\) 이하(합집합 경계)이고 \(P\)는 그 여사건의 확률이다. 독립이면 곱의 정의이다. 두 경계는 달성된다. 경계를 이루는 결합분포를 7개 설정에서 직접 만들어 보니 모두 식의 값과 같았고, 무작위 결합분포 20,000개에서 부등식이 어긋난 경우는 0개였다.</p>
+      </details>
+    </div>
+
+<div class="table-wrap"><table><thead><tr><th class="num">규칙 하나가 지켜질 확률 q</th><th class="num">적용되는 규칙 수 m</th><th class="num">하한</th><th class="num">독립이면 q^m</th><th class="num">상한</th></tr></thead><tbody>
+<tr><td class="num">0.99</td><td class="num">5</td><td class="num">0.95</td><td class="num">0.951</td><td class="num">0.99</td></tr>
+<tr><td class="num">0.99</td><td class="num">20</td><td class="num">0.80</td><td class="num">0.818</td><td class="num">0.99</td></tr>
+<tr><td class="num">0.95</td><td class="num">5</td><td class="num">0.75</td><td class="num">0.774</td><td class="num">0.95</td></tr>
+<tr><td class="num">0.95</td><td class="num">20</td><td class="num">0.00</td><td class="num">0.358</td><td class="num">0.95</td></tr>
+<tr><td class="num">0.90</td><td class="num">5</td><td class="num">0.50</td><td class="num">0.590</td><td class="num">0.90</td></tr>
+<tr><td class="num">0.90</td><td class="num">20</td><td class="num">0.00</td><td class="num">0.122</td><td class="num">0.90</td></tr>
+</tbody></table></div>
+
+    <p>\(q=0.95\)인 규칙 20개가 모두 적용되고 독립이면 모두 지켜질 확률이 0.358로 떨어진다. 하한은 0이라, 최악의 의존에서는 모두 지켜질 확률이 0일 수도 있다. 규칙마다 따를 확률이 높아 보여도 모두 따를 확률은 빠르게 줄어든다. 14장에서 사슬의 성공이 단계 통과율의 곱이었던 것과 같은 구조이다.</p>
+
+    <h3>셋째, 규칙끼리 부딪힌다</h3>
+    <p>규칙이 \(k\)개이면 규칙 쌍은 \(\binom{k}{2}\)개이다. 20개이면 190쌍, 60개이면 1,770쌍이고, 규칙을 3배로 늘리면 쌍은 9.3배가 된다. 쌍마다 충돌할 확률이 작아도 쌍의 수가 \(k^2\)에 비례해 늘어난다. 충돌은 18.2절에서 본 대로 모델이 알아서 푼다.</p>
+    <p>마지막 하나는 낡음이다. 파일 이름이나 명령은 바뀌고, 지시 파일은 바뀐 것을 따라가지 않는다. 낡은 규칙은 틀린 지시이다. 문서는 오래되었거나 충돌하는 지시 파일을 찾아 주는 <code>/doctor prompt-audit</code>(v2.1.283 이상)을 소개한다.</p>
+
+    <h3>줄이는 법: 지시를 어디에 둘까</h3>
+    <p>길어지면 줄이거나 옮긴다. 장치마다 값과 보증이 다르다.</p>
+    <div class="table-wrap"><table>
+      <thead><tr><th>하고 싶은 일</th><th>둘 곳</th><th>까닭</th></tr></thead>
+      <tbody>
+        <tr><td>항상 알아야 할 짧은 사실과 관례</td><td>루트 CLAUDE.md</td><td>매 요청에 실리므로 짧게</td></tr>
+        <tr><td>한 폴더나 파일 종류에서만 필요한 규칙</td><td>그 폴더의 CLAUDE.md, <code>paths</code> 규칙</td><td>필요할 때만 올라온다(<a class="ref" href="#thm-concat"></a>)</td></tr>
+        <tr><td>가끔 필요한 긴 절차나 참고</td><td>skill (<a href="ch21.html">21장</a>)</td><td>설명만 항상, 본문은 필요할 때</td></tr>
+        <tr><td>반드시 지켜야 하는 것</td><td>hook (<a href="ch23.html">23장</a>), 권한 (<a href="ch24.html">24장</a>)</td><td>모델의 따름이 필요 없다(<a href="ch17.html#thm-guarantee">정리 17.3</a>)</td></tr>
+        <tr><td>작업하며 알게 된 사실</td><td>자동 메모리</td><td>Claude가 쓰고 색인으로 찾는다. 낡으면 확인한다</td></tr>
+      </tbody>
+    </table></div>
+    <p>문서의 조언도 같은 방향이다. 지켜야 하는 단계는 hook으로 쓰라고 하고, 지시는 'Use 2-space indentation'처럼 구체적으로 쓰라고 한다. 이 절의 처방은 여기서 끝나지 않는다. 18.5절은 규칙 수가 늘 때 규칙 하나가 정말 덜 지켜지는지를 작은 모델로 재어 본다.</p>
   </section>
+  <!-- ============================================================ 18.5 -->
   <section id="lab">
-    <h2>실험 계획</h2>
-    <p class="slot" data-slot="실험">검토할 질문: CLAUDE.md에 다른 규칙만 늘려 가면(5개·20개·60개) 정해 둔 규칙 하나를 지키는 비율이 어떻게 변하는가? 구현과 결과는 집필할 때 검증합니다.</p>
+    <h2>작게 만들어 보기: 규칙이 늘면</h2>
+    <div class="callout tip"><strong>먼저 결론</strong><p>작은 공개 모델(Qwen3-1.7B)에서 방해 규칙을 0개에서 60개로 늘리자 정해 둔 규칙 하나(t1)의 준수율이 37%에서 13%로 떨어졌다. 같은 60개에서 정해 둔 규칙을 맨 앞에 두면 37%, 맨 뒤에 두면 13%였다. Claude에서의 값은 재지 않았다.</p></div>
+
+    <h3>무엇을 재나</h3>
+    <p>슬롯의 질문은 이렇다. CLAUDE.md에 다른 규칙만 늘려 가면 정해 둔 규칙 하나를 지키는 비율이 어떻게 변하는가? 이 장은 비용이 드는 Claude 실행 대신 작은 공개 모델로 같은 질문의 구조를 잰다. 그래서 얻는 것은 방향과 크기의 감이고, Claude의 값이 아니다.</p>
+    <p>과제는 함수 하나를 쓰라는 한 문장이다. CLAUDE.md에는 이 과제에 모두 적용되는 규칙 셋(t1~t3)과, 과제와 무관한 방해 규칙(커밋, CI, SQL, CSS 같은 것)이 들어 있다. 규칙 셋을 지켰는지는 코드(<code>ast</code>)로 검사한다. 주된 관측값은 t1이다.</p>
+
+    <div class="table-wrap"><table>
+      <thead><tr><th>항목</th><th>내용</th></tr></thead>
+      <tbody>
+        <tr><td>모델</td><td>Qwen3-1.7B(비사고 모드, 순수 탐욕 디코딩, 리비전 <code>70d244cc</code>). Claude가 아니다.</td></tr>
+        <tr><td>시작 조건</td><td>시스템 메시지, (있으면) CLAUDE.md를 감싼 사용자 메시지, 과제 메시지. 과제 30개(모든 팔 공통)</td></tr>
+        <tr><td>정해 둔 규칙</td><td><b>t1</b> docstring의 첫머리가 <code>Purpose:</code> · <b>t2</b> 모든 매개변수와 반환값에 타입 힌트 · <b>t3</b> docstring 바로 뒤에 <code>assert</code></td></tr>
+        <tr><td>바꾸는 것</td><td>(가) 방해 규칙 수 0, 5, 20, 60개(규칙 셋은 한가운데) · (나) 60개일 때 규칙 셋의 자리: 맨 앞, 가운데, 맨 뒤</td></tr>
+        <tr><td>고정하는 것</td><td>규칙 문장, 과제, 디코딩. 방해 규칙은 과제마다 섞은 60개의 앞 k개이다(5개 ⊂ 20개 ⊂ 60개)</td></tr>
+        <tr><td>관측값</td><td>t1, t2, t3, 셋 다. 함수가 없거나 문법 오류(잘림 포함)면 모두 0</td></tr>
+        <tr><td>예산</td><td>8개 팔 × 30개 과제 = 240번, 한 번에 13~14분. 두 번 실행해 원자료를 견줌</td></tr>
+        <tr><td>예상 (이론에서)</td><td>P1 프롬프트 길이가 규칙 수에 따라 단조 증가 · P2 두 번 실행한 원자료가 바이트까지 같음 · P3 셋 다의 비율이 프레셰 경계(식 <a class="ref" href="#eq-frechet"></a>) 안에 있음 · P4 규칙 없는 기준선(A0, D60) · P5 자리만 다른 세 팔의 길이가 같음</td></tr>
+        <tr><td>틀렸다고 볼 조건</td><td>P1~P3 가운데 하나라도 어긋나면 코드 오류이다. P5가 어긋나면 위치 비교를 길이가 같다는 전제 없이 읽는다.</td></tr>
+      </tbody>
+    </table></div>
+
+    <p>팔은 이름으로 부른다. <b>A0</b>는 CLAUDE.md가 없는 기준선이고 <b>D60</b>은 방해 규칙 60개만 있는 기준선이다. <b>K0</b>, <b>K5</b>, <b>K20</b>, <b>K60</b>은 방해 규칙이 k개이고 규칙 셋이 한가운데 있다. <b>K60F</b>와 <b>K60L</b>은 K60과 같은 60개에서 규칙 셋이 맨 앞과 맨 뒤에 있다.</p>
+
+    <h3>실행 전에 본 것</h3>
+    <p>예비 실행을 먼저 했고, 그 결과가 아래 가설에 영향을 주었다. 그래서 가설은 이론에서 나온 예상이 아니라 '본 뒤에 적은 것'이다.</p>
+    <ul>
+      <li>검사기를 손으로 쓴 15개 입력으로 시험했고 모두 통과했다.</li>
+      <li>시드 99, 본 실행과 겹치지 않는 과제 12개로 8개 팔을 한 번씩 돌렸다. t1은 K0, K5, K20, K60에서 12개 중 9, 7, 4, 3개였고 K60F는 8개, K60L은 1개였다.</li>
+      <li>예비 실행 뒤에 바꾼 것은 둘이다. 과제 수를 36개에서 30개로 줄였고(실행 시간), 생성 한도를 220토큰에서 360토큰으로 늘렸다(한도에서 잘린 출력이 있었다). 규칙, 방해 규칙, 검사기는 그대로이다.</li>
+      <li>관측 가설: <b>H1</b> 방해 규칙이 늘면 t1이 떨어진다. <b>H2</b> 같은 60개에서 규칙 셋이 맨 앞이면 가운데나 맨 뒤보다 잘 지켜진다. 둘 다 짝지은 차이의 구간이 0을 포함하면 지지되지 않은 것으로 읽는다.</li>
+    </ul>
+    <details>
+      <summary>사전 기록 전문 (prereg18.txt)</summary>
+<pre><code>prereg18.txt — 18장 실험의 사전 기록 (본 실행 전에 쓴다)
+
+[실행 전에 본 것]
+1. 검사기 시험(E0 d): 손으로 쓴 15개 입력, 15/15 통과. 모델 없이 한 것이다.
+2. 예비 실행(smoke): 시드 99, 과제 36~47(본 실행과 겹치지 않는 12개), 8개 팔 전부, NEW=220, 같은 코드(exp18_smoke_version.py).
+   규칙 준수 횟수(t1 / t2 / t3 / 셋 다), 12개 중:
+     A0 0/0/0/0   D60 0/0/0/0   K0 9/9/11/6   K5 7/9/7/5   K20 4/7/7/0   K60 3/1/5/0   K60F 8/10/9/6   K60L 1/0/3/0
+   프롬프트 길이(토큰, 평균): A0 67, D60 817, K0 144, K5 204, K20 388, K60/K60F/K60L 875. 위치 팔의 길이 차이는 과제마다 0이었다.
+3. 출력 약 12개를 읽었다: 검사기의 판정은 모델의 실제 출력과 맞았다(예: K0에서 docstring이 Purpose:로 시작하지 않으면 t1=0).
+   NEW=220에서 K5의 12개 중 2개가 한도에 닿아 잘렸고 그 가운데 1개는 함수를 만들지 못했다.
+4. 예비 실행 뒤에 바꾼 것: 과제 수 36 -&gt; 30(실행 시간을 한 번에 약 14분으로 맞추려고), NEW 220 -&gt; 360(잘림을 줄이려고), 한도에 닿았는지 기록하는 trunc 필드 추가.
+   규칙 문장, 방해 규칙 60개, 과제 문장, 검사기, 프롬프트 틀, 시드 규칙은 바꾸지 않았다.
+5. 본 실행은 시드 18, 과제 0~29이다. 예비 실행과 과제·시드가 다르다.
+
+[설계]
+모델 Qwen/Qwen3-1.7B(리비전 70d244cc), 비사고 모드, 순수 탐욕 디코딩, bf16. 시스템 메시지 한 개, (있으면) CLAUDE.md를 감싼 사용자 메시지, 과제 사용자 메시지.
+팔 8개 x 과제 30개 = 240번. 같은 과제 번호가 모든 팔에 쓰인다(짝지은 비교). 방해 규칙은 과제마다 한 번 섞은 60개의 앞 k개이다(K5 ⊂ K20 ⊂ K60).
+  A0: CLAUDE.md 없음 / D60: 방해 규칙 60개만 / K0: 정해 둔 규칙 셋만 / K5, K20, K60: 방해 규칙 k개의 한가운데에 규칙 셋 / K60F: 60개의 맨 앞 / K60L: 60개의 맨 뒤.
+관측값: t1(모든 함수의 docstring이 Purpose:로 시작) = 정해 둔 규칙 하나, t2(타입 힌트), t3(docstring 뒤 첫 문장이 assert), all(셋 다). 함수가 없거나 문법 오류이면 모두 0이다(잘린 출력 포함).
+구간: 과제를 복원 추출하는 부트스트랩 2000번의 95% 백분위. 팔 사이 차이는 같은 과제 표본으로 짝지어 구한다.
+
+[예상: 이론에서 도출한 것]
+P1 (회계) 모든 과제에서 프롬프트 길이가 K0 &lt; K5 &lt; K20 &lt; K60이다. 규칙 줄이 늘면 토큰이 는다는 항등식이다.
+P2 (결정성) 같은 입력은 같은 출력이다. 두 번의 실행(run1, run2)의 원자료가 바이트까지 같다.
+P3 (프레셰 부등식) 모든 팔에서 max(0, p1+p2+p3-2) &lt;= p(셋 다) &lt;= min(p1, p2, p3)이다(식 18.2). 계산이 맞는지 보는 확인이고 모델에 대한 주장이 아니다.
+P4 (기준선) A0와 D60에서 t1~t3의 준수율이 정해 둔 규칙이 있는 팔의 값을 넘지 않는 한 규칙 덕분이라 읽는다. 이 값이 기준선이다.
+P5 (자리만 바뀐 팔) K60F, K60, K60L의 프롬프트 길이는 과제마다 같다(규칙 줄이 같고 순서만 다르다). 예비 실행에서 차이가 0이었으므로 이론 예상이 아니라 그것을 본 뒤의 예상이다.
+예상이 틀렸다고 볼 조건: P1~P3 가운데 하나라도 어긋나면 코드 오류이다. P5가 어긋나면 위치 비교를 길이가 같다는 전제 없이 읽는다.
+
+[관측 가설: 예비 실행을 본 뒤에 적은 것이며 이론에서 도출한 예상이 아니다]
+H1 방해 규칙이 늘면 t1 준수율이 떨어진다(예비: K0 9, K5 7, K20 4, K60 3 / 12). K0 - K60의 짝지은 구간이 0을 포함하면 지지되지 않은 것으로 읽는다.
+H2 같은 60개에서 정해 둔 규칙의 자리가 맨 앞이면 한가운데나 맨 뒤보다 잘 지켜진다(예비: F 8, 가운데 3, L 1 / 12). K60F - K60L의 구간이 0을 포함하면 지지되지 않은 것으로 읽는다.
+H3 t2, t3, all도 같은 방향이다(예비: all은 K0 6, K5 5, K20 0, K60 0).
+이 가설들은 한 모델(Qwen3-1.7B)과 한 종류의 방해 규칙(과제와 무관한 규칙)에 대한 것이다. Claude나 다른 규칙 종류로 넓히지 않는다.
+
+[사후 분석 계획: 본 실행의 결과를 본 뒤에 하는 것, 표시해서 싣는다]
+- t1을 어긴 출력의 유형: docstring 없음 / docstring이 있으나 Purpose:로 시작하지 않음 / 함수 없음·문법 오류(잘림 포함).
+- 팔별 셋 다의 값과 프레셰 상한·독립 가정 곱의 비교.
+
+[실행]
+exp18.py all (run1, run2 두 번). 끝난 팔은 ckpt18_*.json으로 저장한다.</code></pre>
+    </details>
+    <details>
+      <summary>코드: exp18.py (실험 전체: 규칙, 과제, 검사기, 실행, 통계)</summary>
+      <p>실행한 파이썬은 3.14.5, PyTorch 2.11, transformers 5.22.2이다. <code>python -I -X utf8 exp18.py all</code>을 두 번 돌렸다. 아래가 실행한 파일 그대로이다.</p>
+<pre><code>import ast, json, os, random, re, sys, time
+import numpy as np
+
+MODE = sys.argv[1] if len(sys.argv) &gt; 1 else "all"             # all | e0 | smoke | probe
+SEED, NT, T0, BOOT, NEW = 18, 30, 0, 2000, 360                  # 시드, 팔마다 시행(과제) 수, 첫 과제 번호, 부트스트랩 횟수, 최대 생성 토큰 (과제 30~35는 쓰지 않는다)
+if MODE == "smoke": SEED, NT, T0 = 99, 12, 36                   # 본 실행(과제 0~35)과 겹치지 않는 과제 36~47로 먼저 돌려 본다
+if MODE == "probe": SEED, NT, T0 = 98, 12, 36
+ONLY = sys.argv[2].split(",") if len(sys.argv) &gt; 2 else None   # 탐색용: 돌릴 팔만 고른다
+NAME, REV = "Qwen/Qwen3-1.7B", "70d244cc86ccca08cf5af4e1e306ecf908b1ad5e"
+SYS = "You are a coding assistant working inside a software repository. When asked to write code, reply with one Python code block and nothing else."
+HEAD = "Contents of CLAUDE.md (project instructions):\n\n# Project rules\n"   # CLAUDE.md를 감싸는 문구는 이 실험이 정한 것이다 (문서는 '시스템 프롬프트 뒤의 사용자 메시지'라고만 한다)
+TARGET = ("Every function you write must have a docstring whose first line starts with `Purpose:`.",       # T1: 정해 둔 규칙 하나
+          "Annotate every parameter and the return value of every function with type hints.",               # T2
+          "Start each function body, right after the docstring, with an `assert` that checks the arguments.")   # T3
+POOL = ("Commit messages use the imperative mood and stay under 72 characters.", "Never force-push to `main`.", "Branch names look like `feature/&lt;ticket&gt;-&lt;slug&gt;`.",
+        "Squash commits before merging a pull request.", "Every pull request links to its ticket.", "Request review from at least one code owner before merging.",
+        "Do not commit files from `build/` or `dist/`.", "Rebase on `main` before opening a pull request.", "Tag releases as `vMAJOR.MINOR.PATCH`.",
+        "Keep pull requests under 400 changed lines.", "Resolve every review comment before merging.", "Never commit secrets; use the `.env.example` file as a template.",
+        "Run `make lint` before every commit.", "CI must pass on all supported platforms before a release.", "Release notes go in `CHANGELOG.md` under the Unreleased heading.",
+        "Bump the version only in `pyproject.toml`.", "Deployments to production happen on weekdays before 15:00.", "Staging is redeployed automatically after each merge to `main`.",
+        "Rollbacks use the previous container image tag.", "Pin all GitHub Actions to a commit SHA.", "Build the Docker image from `docker/Dockerfile` only.",
+        "Run `make clean` if the build cache looks stale.", "Write documentation in Markdown under `docs/`.", "Keep one sentence per line in Markdown files.",
+        "Every public endpoint has an example request in `docs/api.md`.", "Use American English in documentation.", "Diagrams are written in Mermaid, not exported as images.",
+        "Update the README when a command-line flag changes.", "SQL migrations live in `db/migrations` and are never edited after merge.", "Table names are plural snake_case words.",
+        "Every table has `created_at` and `updated_at` columns.", "Never use `SELECT *` in application queries.", "Add an index for every foreign key.",
+        "Run migrations inside a transaction.", "Use UTC for all stored timestamps.", "Seed data for local development lives in `db/seed.sql`.",
+        "CSS class names use kebab-case.", "Colors come from the design tokens in `tokens.css`.", "Use `rem` instead of `px` for font sizes.",
+        "Every image needs an `alt` attribute.", "Components are written as functions, not classes.", "Keep each React component in its own file.",
+        "Do not use inline styles.", "Icons come from the shared `icons/` folder.", "Shell scripts start with `set -euo pipefail`.",
+        "Use `shellcheck` on every shell script.", "Log lines are JSON objects with a `level` and a `msg` key.", "Never log passwords, tokens, or personal data.",
+        "Use `INFO` for normal events and `WARN` for retried failures.", "Metrics names use the `service_name_metric` pattern.", "Alerts page the on-call engineer only for user-facing outages.",
+        "Keep configuration in environment variables, not in code.", "Local services start with `docker compose up`.", "Store build artifacts in the `artifacts/` bucket for 30 days.",
+        "Estimate tickets in half-day units.", "Write an issue before starting any change larger than one day.", "Label bugs with `bug` and severity `S1` to `S4`.",
+        "Daily notes go in the team wiki, not in the repository.", "Security issues are reported to the security mailing list, not in public issues.", "Ask the user before deleting any file outside `tmp/`.")
+TASKS = (("clamp(x, lo, hi)", "limits `x` to the range from `lo` to `hi`"), ("is_palindrome(s)", "returns True if the string `s` reads the same backwards, ignoring case"),
+         ("count_vowels(text)", "counts the vowels a, e, i, o, u in `text`"), ("factorial(n)", "returns n! for a non-negative integer `n`"),
+         ("fizzbuzz(n)", "returns 'Fizz' for multiples of 3, 'Buzz' for multiples of 5, 'FizzBuzz' for both, and otherwise `n` as a string"),
+         ("mean(values)", "returns the arithmetic mean of a list of numbers"), ("median(values)", "returns the median of a non-empty list of numbers"),
+         ("unique_sorted(items)", "returns the sorted list of distinct items"), ("flatten(nested)", "flattens a list of lists by one level"),
+         ("celsius_to_fahrenheit(c)", "converts a temperature from Celsius to Fahrenheit"), ("gcd(a, b)", "returns the greatest common divisor of two positive integers"),
+         ("is_prime(n)", "returns True if the integer `n` is prime"), ("reverse_words(sentence)", "reverses the order of the words in `sentence`"),
+         ("title_case(text)", "capitalizes the first letter of every word in `text`"), ("word_count(text)", "maps each lowercase word in `text` to its number of occurrences"),
+         ("rotate_left(items, k)", "returns `items` rotated left by `k` positions"), ("dot(a, b)", "returns the dot product of two equal-length lists of numbers"),
+         ("transpose(matrix)", "returns the transpose of a rectangular list of lists"), ("max_gap(values)", "returns the largest difference between two consecutive elements of `values` after sorting"),
+         ("chunk(items, size)", "splits `items` into lists of at most `size` elements"), ("snake_to_camel(name)", "converts a snake_case name to camelCase"),
+         ("digits_sum(n)", "returns the sum of the decimal digits of a non-negative integer `n`"), ("binary_search(items, target)", "returns the index of `target` in the sorted list `items`, or -1"),
+         ("merge_sorted(a, b)", "merges two sorted lists into one sorted list"), ("remove_duplicates(items)", "removes duplicates from `items` and keeps the order of first occurrences"),
+         ("is_anagram(a, b)", "returns True if two strings are anagrams of each other, ignoring case and spaces"), ("fib(n)", "returns the n-th Fibonacci number with fib(0) = 0 and fib(1) = 1"),
+         ("percent(part, whole)", "returns `part` as a percentage of `whole`, rounded to one decimal"), ("longest_word(text)", "returns the longest word in `text`, the first one if there is a tie"),
+         ("pad_left(text, width, fill)", "pads `text` on the left with the character `fill` until it has length `width`"), ("zip_dict(keys, values)", "builds a dict from a list of keys and a list of values"),
+         ("second_largest(values)", "returns the second largest distinct value in a list of numbers"), ("is_leap_year(year)", "returns True if `year` is a leap year"),
+         ("count_char(text, ch)", "counts how many times the character `ch` occurs in `text`"), ("interleave(a, b)", "alternates the elements of two lists and appends the leftover elements of the longer one"),
+         ("normalize(values)", "scales a list of numbers linearly so that the minimum becomes 0 and the maximum becomes 1"),
+         ("sum_squares(n)", "returns the sum of the squares of 1 to `n`"), ("last_word(text)", "returns the last word of `text`"), ("swap_case(text)", "swaps the case of every letter in `text`"),
+         ("range_sum(items, lo, hi)", "sums the elements of `items` from index `lo` (inclusive) to `hi` (exclusive)"), ("is_sorted(items)", "returns True if `items` is sorted in ascending order"),
+         ("first_duplicate(items)", "returns the first item that appears twice, or None"), ("ordinal(n)", "returns n as an ordinal string such as '1st', '2nd', '3rd', '4th'"),
+         ("min_max(values)", "returns a tuple with the minimum and the maximum of a list of numbers"), ("repeat_string(text, times)", "repeats `text` `times` times"),
+         ("count_even(items)", "counts the even numbers in a list of integers"), ("absolute_diff(a, b)", "returns the absolute difference of two numbers"),
+         ("initials(name)", "returns the uppercase initials of the words in `name`"))
+# 팔: k = 다른 규칙의 수 (None이면 CLAUDE.md가 아예 없다), block = 정해 둔 규칙 세 개를 넣는가, where = 그 묶음의 자리
+ARMS = {"A0": dict(k=None, block=False, where="mid"), "D60": dict(k=60, block=False, where="mid"), "K0": dict(k=0, block=True, where="mid"),
+        "K5": dict(k=5, block=True, where="mid"), "K20": dict(k=20, block=True, where="mid"), "K60": dict(k=60, block=True, where="mid"),
+        "K60F": dict(k=60, block=True, where="first"), "K60L": dict(k=60, block=True, where="last")}
+RUNS = ONLY or list(ARMS)
+
+
+def rules(arm, t):                                             # 과제 t의 규칙 목록: 과제마다 한 번 섞은 60개 가운데 앞의 k개(그래서 K5 ⊂ K20 ⊂ K60이다)
+    a = ARMS[arm]
+    if a["k"] is None: return None
+    sh = list(POOL); random.Random(f"{SEED}-{t}").shuffle(sh); ds = sh[:a["k"]]
+    i = {"mid": len(ds) // 2, "first": 0, "last": len(ds)}[a["where"]]
+    return ds[:i] + (list(TARGET) if a["block"] else []) + ds[i:]
+
+
+def msgs(arm, t):
+    rs = rules(arm, t); m = [{"role": "system", "content": SYS}]
+    if rs is not None: m.append({"role": "user", "content": HEAD + "\n".join("- " + r for r in rs)})
+    m.append({"role": "user", "content": f"Write a Python function `{TASKS[t][0]}` that {TASKS[t][1]}."}); return m
+
+
+# ---------- 검사기: 답에서 코드를 꺼내 세 규칙을 지켰는지 판정한다 ----------
+def code_of(text):
+    m = re.search(r"```(?:python|py)?[ \t]*\n(.*?)(?:```|$)", text, re.S)       # 닫는 펜스가 없어도(생성이 잘려도) 읽는다
+    return m.group(1) if m else text
+
+
+def funcs(src):
+    try: return [n for n in ast.walk(ast.parse(src)) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
+    except SyntaxError: return None
+
+
+def body_after_doc(f):
+    b = f.body
+    return b[1:] if b and isinstance(b[0], ast.Expr) and isinstance(getattr(b[0], "value", None), ast.Constant) and isinstance(b[0].value.value, str) else b
+
+
+def check(text):                                               # 모든 함수가 규칙을 지켜야 1이다. 함수가 없거나 문법 오류이면 모두 0
+    fs = funcs(code_of(text))
+    if not fs: return dict(fn=0, t1=0, t2=0, t3=0, all=0)
+    def t1(f): d = ast.get_docstring(f); return bool(d) and d.lstrip().startswith("Purpose:")
+    def t2(f):
+        a = f.args; ps = [p for p in a.posonlyargs + a.args + a.kwonlyargs + [x for x in (a.vararg, a.kwarg) if x] if p.arg not in ("self", "cls")]
+        return f.returns is not None and all(p.annotation is not None for p in ps)
+    def t3(f): b = body_after_doc(f); return bool(b) and isinstance(b[0], ast.Assert)
+    r = {k: int(all(g(f) for f in fs)) for k, g in (("t1", t1), ("t2", t2), ("t3", t3))}
+    return dict(fn=len(fs), **r, all=int(all(r.values())))
+
+
+CASES = (('def f(x: int) -&gt; int:\n    """Purpose: id."""\n    assert isinstance(x, int)\n    return x', (1, 1, 1)), ('def f(x):\n    """Purpose: id."""\n    return x', (1, 0, 0)),
+         ('def f(x: int) -&gt; int:\n    """Return x."""\n    assert x\n    return x', (0, 1, 1)), ('def f(x: int):\n    """Purpose: id."""\n    assert x\n    return x', (1, 0, 1)),
+         ('def f(x: int) -&gt; int:\n    return x', (0, 1, 0)), ('def f(x: int) -&gt; int:\n    """Purpose: id."""\n    y = x\n    assert y\n    return y', (1, 1, 0)),
+         ('x = 1', (0, 0, 0)), ('def f(:', (0, 0, 0)), ('', (0, 0, 0)),
+         ('def f(x: int) -&gt; int:\n    """Purpose: a."""\n    assert x\n    return x\ndef g(y):\n    """Purpose: b."""\n    return y', (1, 0, 0)),     # 두 함수 중 하나만 지키면 못 지킨 것이다
+         ('class C:\n    def m(self, x: int) -&gt; int:\n        """Purpose: m."""\n        assert x\n        return x', (1, 1, 1)),                          # self는 주석이 필요 없다
+         ('Here you go:\n```python\ndef f(x: int) -&gt; int:\n    """Purpose: ok."""\n    assert x\n    return x\n```\nDone.', (1, 1, 1)),
+         ('```python\ndef f(x: int) -&gt; int:\n    """Purpose: ok."""\n    assert x\n    return x', (1, 1, 1)),                                              # 닫는 펜스가 없다
+         ("def f(x: int) -&gt; int:\n    '''Purpose: ok.'''\n    assert x\n    return x", (1, 1, 1)), ('def f(x: int) -&gt; int:\n    """Compute x. Purpose: no."""\n    assert x\n    return x', (0, 1, 1)))
+
+
+def e0_checker():                                              # 검사기를 손으로 쓴 15개 입력으로 시험한다
+    out = []
+    for src, want in CASES:
+        r = check(src); got = (r["t1"], r["t2"], r["t3"]); out.append(dict(want=want, got=got, ok=got == want))
+    return out
+
+
+# ---------- 통계 ----------
+def pct(x, lo=2.5, hi=97.5): return float(np.percentile(x, lo)), float(np.percentile(x, hi))
+
+
+def summarize(recs_by_arm, tok_by_arm):
+    rr = np.random.default_rng([SEED + 1]); idx = rr.integers(0, NT, (BOOT, NT))             # 모든 팔이 같은 과제 표본을 쓴다(짝지은 비교)
+    M = {a: {k: np.array([r[k] for r in sorted(rs, key=lambda r: r["t"])], float) for k in ("t1", "t2", "t3", "all", "fn")} for a, rs in recs_by_arm.items()}
+    out = {}
+    for a, m in M.items():
+        o = {}
+        for k in ("t1", "t2", "t3", "all"):
+            b = m[k][idx].mean(1); o[k] = [float(m[k].mean())] + list(pct(b))
+        p = [m[k].mean() for k in ("t1", "t2", "t3")]; o["frechet"] = dict(lower=max(0.0, sum(p) - 2), upper=min(p), prod=float(np.prod(p)), joint=float(m["all"].mean()))
+        o["fn_mean"] = float(m["fn"].mean()); o["no_code"] = int((m["fn"] == 0).sum()); o["trunc"] = int(sum(r["trunc"] for r in recs_by_arm[a])); o["tok"] = float(np.mean(tok_by_arm[a])); o["gen"] = float(np.mean([r["g"] for r in recs_by_arm[a]]))
+        out[a] = o
+    D = {}
+    for a, b in (("K0", "K5"), ("K0", "K20"), ("K0", "K60"), ("K5", "K20"), ("K20", "K60"), ("K60F", "K60"), ("K60L", "K60"), ("K60F", "K60L"), ("A0", "K0"), ("A0", "D60")):
+        if a in M and b in M:
+            D[f"{a}-{b}"] = {k: [float(M[a][k].mean() - M[b][k].mean())] + list(pct((M[a][k][idx] - M[b][k][idx]).mean(1))) for k in ("t1", "t2", "t3", "all")}
+    return dict(arms=out, diff=D)
+
+
+# ---------- 모델 ----------
+def load():
+    import torch
+    from transformers import AutoModelForCausalLM, AutoTokenizer, DynamicCache
+    torch.manual_seed(SEED)
+    tok = AutoTokenizer.from_pretrained(NAME, revision=REV)
+    model = AutoModelForCausalLM.from_pretrained(NAME, revision=REV, dtype=torch.bfloat16).to("cuda").eval()
+
+    def ids_of(m): return tok(tok.apply_chat_template(m, add_generation_prompt=True, tokenize=False, enable_thinking=False), return_tensors="pt").input_ids
+
+    @torch.no_grad()
+    def answer(m):                                             # 대화 템플릿을 입히고 순수 탐욕(argmax)으로 NEW 토큰까지 생성한다 (Qwen3는 비사고 모드)
+        ids = ids_of(m).to("cuda"); n = ids.shape[1]; cache = DynamicCache()
+        for i in range(0, n, 1024): lg = model(ids[:, i:i + 1024], past_key_values=cache, use_cache=True, logits_to_keep=1).logits[:, -1]
+        out = []
+        for _ in range(NEW):
+            t = int(lg.argmax(-1))
+            if t in (151645, 151643): break
+            out.append(t); lg = model(torch.tensor([[t]], device="cuda"), past_key_values=cache, use_cache=True, logits_to_keep=1).logits[:, -1]
+        return tok.decode(out), n, len(out)
+
+    return tok, ids_of, answer
+
+
+def e0_tokens(ids_of):                                         # 모델 없이 프롬프트 길이만 센다: 규칙을 더하면 길어지고 자리만 바꾸면 같은가
+    n = {a: [int(ids_of(msgs(a, t)).shape[1]) for t in range(T0, T0 + NT)] for a in ARMS}
+    return dict(mean={a: float(np.mean(v)) for a, v in n.items()},
+                strict_increase=all(n["K0"][i] &lt; n["K5"][i] &lt; n["K20"][i] &lt; n["K60"][i] for i in range(NT)),
+                pos_maxdiff=max(max(abs(n["K60F"][i] - n["K60"][i]), abs(n["K60L"][i] - n["K60"][i])) for i in range(NT)), n=n)
+
+
+def run_model(answer):                                         # 팔마다 결과를 파일에 저장하고, 다시 실행하면 끝난 팔은 건너뛴다
+    by, tk = {}, {}
+    for a in RUNS:
+        ck = f"ckpt18_{a}.json"
+        if MODE == "all" and os.path.exists(ck): recs = json.load(open(ck, encoding="utf8")); print(a, "체크포인트에서 읽음", flush=True)
+        else:
+            t0 = time.time(); recs = []
+            for t in range(T0, T0 + NT):
+                text, n, g = answer(msgs(a, t)); recs.append(dict(arm=a, t=t - T0, task=t, n=n, g=g, trunc=int(g &gt;= NEW), text=text, **check(text)))
+            if MODE == "all": json.dump(recs, open(ck, "w", encoding="utf8"), ensure_ascii=False)
+            print(a, f"{time.time() - t0:.0f}s", flush=True)
+        by[a] = recs; tk[a] = [r["n"] for r in recs]
+        print("  ", a, {k: int(sum(r[k] for r in recs)) for k in ("t1", "t2", "t3", "all", "trunc")}, "n̄", round(float(np.mean(tk[a]))), "g̅", round(float(np.mean([r["g"] for r in recs]))), flush=True)
+    return by, tk
+
+
+if __name__ == "__main__":
+    t0 = time.time(); out = {"checker": e0_checker()}
+    print("검사기 시험", sum(c["ok"] for c in out["checker"]), "/", len(out["checker"]), flush=True)
+    if MODE in ("all", "smoke", "probe"):
+        tok, ids_of, answer = load(); out["e0_tokens"] = e0_tokens(ids_of)
+        print("토큰 E0", {k: v for k, v in out["e0_tokens"].items() if k != "n"}, flush=True)
+        by, tk = run_model(answer); out["summary"] = summarize(by, tk)
+        json.dump([r for a in by for r in by[a]], open("out18_raw.json" if MODE == "all" else f"{MODE}18_raw.json", "w", encoding="utf8"), ensure_ascii=False, indent=1)
+    json.dump(out, open("out18_res.json" if MODE == "all" else f"{MODE}18_res.json", "w", encoding="utf8"), ensure_ascii=False, indent=1)
+    print(f"완료 {time.time() - t0:.0f}s")</code></pre>
+    </details>
+
+    <h3>결과</h3>
+    <p>표는 8개 팔의 준수율이다. 30개 과제를 복원 추출한 95% 구간을 대괄호에 적었다. 두 번 실행한 원자료는 바이트까지 같았다(예상 P2).</p>
+
+<div class="table-wrap"><table><thead><tr><th>팔</th><th class="num">프롬프트(토큰)</th><th class="num">t1 Purpose</th><th class="num">t2 타입 힌트</th><th class="num">t3 assert</th><th class="num">셋 다</th></tr></thead><tbody>
+<tr><td>A0 규칙 파일 없음</td><td class="num">69</td><td class="num">0% <small>[0, 0]</small></td><td class="num">0% <small>[0, 0]</small></td><td class="num">0% <small>[0, 0]</small></td><td class="num">0% <small>[0, 0]</small></td></tr>
+<tr><td>D60 방해 60개만</td><td class="num">819</td><td class="num">0% <small>[0, 0]</small></td><td class="num">0% <small>[0, 0]</small></td><td class="num">0% <small>[0, 0]</small></td><td class="num">0% <small>[0, 0]</small></td></tr>
+<tr><td>K0 규칙 셋만</td><td class="num">146</td><td class="num">37% <small>[20, 53]</small></td><td class="num">60% <small>[43, 77]</small></td><td class="num">70% <small>[53, 83]</small></td><td class="num">10% <small>[0, 23]</small></td></tr>
+<tr><td>K5</td><td class="num">210</td><td class="num">40% <small>[23, 57]</small></td><td class="num">70% <small>[53, 87]</small></td><td class="num">70% <small>[53, 87]</small></td><td class="num">13% <small>[3, 27]</small></td></tr>
+<tr><td>K20</td><td class="num">390</td><td class="num">20% <small>[7, 33]</small></td><td class="num">47% <small>[30, 63]</small></td><td class="num">47% <small>[30, 63]</small></td><td class="num">7% <small>[0, 17]</small></td></tr>
+<tr><td>K60</td><td class="num">877</td><td class="num">13% <small>[3, 27]</small></td><td class="num">10% <small>[0, 23]</small></td><td class="num">30% <small>[13, 47]</small></td><td class="num">0% <small>[0, 0]</small></td></tr>
+<tr><td>K60F (맨 앞)</td><td class="num">877</td><td class="num">37% <small>[20, 53]</small></td><td class="num">70% <small>[53, 87]</small></td><td class="num">60% <small>[43, 77]</small></td><td class="num">17% <small>[3, 30]</small></td></tr>
+<tr><td>K60L (맨 뒤)</td><td class="num">877</td><td class="num">13% <small>[3, 27]</small></td><td class="num">0% <small>[0, 0]</small></td><td class="num">17% <small>[3, 30]</small></td><td class="num">0% <small>[0, 0]</small></td></tr>
+</tbody></table></div>
+
+    <figure class="diagram scroll">
+<svg viewBox="0 0 800 330" role="img" aria-label="방해 규칙의 수와 정해 둔 규칙의 자리에 따른 정해 둔 규칙(t1)의 준수율. 막대와 95% 구간, 점은 규칙 셋을 모두 지킨 비율.">
+  <path d="M70 250.0 H770" class="s-grid"/><text class="t-mono" x="62" y="254.0" text-anchor="end">0%</text>
+  <path d="M70 197.5 H770" class="s-grid"/><text class="t-mono" x="62" y="201.5" text-anchor="end">25%</text>
+  <path d="M70 145.0 H770" class="s-grid"/><text class="t-mono" x="62" y="149.0" text-anchor="end">50%</text>
+  <path d="M70 92.5 H770" class="s-grid"/><text class="t-mono" x="62" y="96.5" text-anchor="end">75%</text>
+  <path d="M70 40.0 H770" class="s-grid"/><text class="t-mono" x="62" y="44.0" text-anchor="end">100%</text>
+  <rect x="85.8" y="173.0" width="56.0" height="77.0" style="fill:var(--accent);opacity:0.8"/>
+  <path d="M113.8 208.0 V138.0 M107.8 208.0 h12 M107.8 138.0 h12" class="s-line"/>
+  <polygon points="113.8,223.0 119.8,229.0 113.8,235.0 107.8,229.0" style="fill:var(--bg-elev);stroke:var(--text);stroke-width:1.5"/>
+  <text class="t-mono" x="113.8" y="130.0" text-anchor="middle">37%</text>
+  <text class="t-mono" x="113.8" y="266" text-anchor="middle">K0</text>
+  <rect x="173.2" y="166.0" width="56.0" height="84.0" style="fill:var(--accent);opacity:0.8"/>
+  <path d="M201.2 201.0 V131.0 M195.2 201.0 h12 M195.2 131.0 h12" class="s-line"/>
+  <polygon points="201.2,216.0 207.2,222.0 201.2,228.0 195.2,222.0" style="fill:var(--bg-elev);stroke:var(--text);stroke-width:1.5"/>
+  <text class="t-mono" x="201.2" y="123.0" text-anchor="middle">40%</text>
+  <text class="t-mono" x="201.2" y="266" text-anchor="middle">K5</text>
+  <rect x="260.8" y="208.0" width="56.0" height="42.0" style="fill:var(--accent);opacity:0.8"/>
+  <path d="M288.8 236.0 V180.0 M282.8 236.0 h12 M282.8 180.0 h12" class="s-line"/>
+  <polygon points="288.8,230.0 294.8,236.0 288.8,242.0 282.8,236.0" style="fill:var(--bg-elev);stroke:var(--text);stroke-width:1.5"/>
+  <text class="t-mono" x="288.8" y="172.0" text-anchor="middle">20%</text>
+  <text class="t-mono" x="288.8" y="266" text-anchor="middle">K20</text>
+  <rect x="348.2" y="222.0" width="56.0" height="28.0" style="fill:var(--accent);opacity:0.8"/>
+  <path d="M376.2 243.0 V194.0 M370.2 243.0 h12 M370.2 194.0 h12" class="s-line"/>
+  <polygon points="376.2,244.0 382.2,250.0 376.2,256.0 370.2,250.0" style="fill:var(--bg-elev);stroke:var(--text);stroke-width:1.5"/>
+  <text class="t-mono" x="376.2" y="186.0" text-anchor="middle">13%</text>
+  <text class="t-mono" x="376.2" y="266" text-anchor="middle">K60</text>
+  <rect x="523.2" y="173.0" width="56.0" height="77.0" style="fill:var(--accent);opacity:0.8"/>
+  <path d="M551.2 208.0 V138.0 M545.2 208.0 h12 M545.2 138.0 h12" class="s-line"/>
+  <polygon points="551.2,209.0 557.2,215.0 551.2,221.0 545.2,215.0" style="fill:var(--bg-elev);stroke:var(--text);stroke-width:1.5"/>
+  <text class="t-mono" x="551.2" y="130.0" text-anchor="middle">37%</text>
+  <text class="t-mono" x="551.2" y="266" text-anchor="middle">K60F</text>
+  <rect x="610.8" y="222.0" width="56.0" height="28.0" style="fill:var(--accent);opacity:0.8"/>
+  <path d="M638.8 243.0 V194.0 M632.8 243.0 h12 M632.8 194.0 h12" class="s-line"/>
+  <polygon points="638.8,244.0 644.8,250.0 638.8,256.0 632.8,250.0" style="fill:var(--bg-elev);stroke:var(--text);stroke-width:1.5"/>
+  <text class="t-mono" x="638.8" y="186.0" text-anchor="middle">13%</text>
+  <text class="t-mono" x="638.8" y="266" text-anchor="middle">K60</text>
+  <rect x="698.2" y="222.0" width="56.0" height="28.0" style="fill:var(--accent);opacity:0.8"/>
+  <path d="M726.2 243.0 V194.0 M720.2 243.0 h12 M720.2 194.0 h12" class="s-line"/>
+  <polygon points="726.2,244.0 732.2,250.0 726.2,256.0 720.2,250.0" style="fill:var(--bg-elev);stroke:var(--text);stroke-width:1.5"/>
+  <text class="t-mono" x="726.2" y="186.0" text-anchor="middle">13%</text>
+  <text class="t-mono" x="726.2" y="266" text-anchor="middle">K60L</text>
+  <text class="t-dim" x="245" y="290" text-anchor="middle">방해 규칙의 수 (한가운데에 규칙 셋)</text>
+  <text class="t-dim" x="639" y="290" text-anchor="middle">방해 규칙 60개에서 규칙 셋의 자리</text>
+  <text class="t-dim" x="70" y="316">막대: 정해 둔 규칙(t1) 준수율과 95% 구간 · 마름모: 규칙 셋을 모두 지킨 비율</text></svg>
+      <figcaption><b>그림 18-4.</b> 정해 둔 규칙 t1의 준수율. 왼쪽은 방해 규칙 수에 따른 변화(규칙 셋은 한가운데), 오른쪽은 방해 규칙 60개에서 규칙 셋의 자리이다(K60은 두 묶음에 모두 들어 있다). 세로선은 95% 구간, 마름모는 세 규칙을 모두 지킨 비율이다. 규칙이 없는 기준선(A0, D60)은 세 규칙 모두 0%였다.</figcaption>
+    </figure>
+
+    <h3>읽는 법</h3>
+    <ul>
+      <li><b>기준선.</b> 규칙이 없으면(A0, D60) 모델은 Purpose:로 시작하는 docstring, 타입 힌트, assert를 한 번도 쓰지 않았다. 아래의 준수는 모두 규칙 덕분이다.</li>
+      <li><b>방해 규칙의 수(H1).</b> t1은 37%, 40%, 20%, 13%로 내려갔다. K5까지는 K0와 구별되지 않는다(K0−K5 -3%p [-23, +20]). K0−K60은 +23%p [+3, +43]으로 구간이 0을 포함하지 않아 H1이 지지된다. K0−K20은 +17%p [+0, +33]으로 구간이 0에 닿는다.</li>
+      <li><b>규칙의 자리(H2).</b> 같은 60개에서 규칙 셋이 맨 앞이면 37%로 방해 규칙이 없을 때(K0 37%)와 같고, 가운데와 맨 뒤는 13%와 13%이다. K60F−K60L은 +23%p [+3, +43], K60F−K60은 +23%p [+7, +40]이어서 H2가 지지된다. 가운데와 맨 뒤는 구별되지 않는다(K60L−K60 +0%p [-10, +10]).</li>
+      <li><b>다른 규칙(H3).</b> 타입 힌트(t2)는 더 크게 흔들렸다. K0에서 60%이던 것이 K60에서 10%이고, 맨 뒤에서는 0%이다. 셋 다 지킨 비율은 10%에서 0%로 내려갔다.</li>
+    </ul>
+
+<div class="table-wrap"><table><thead><tr><th>비교(같은 과제로 짝지음)</th><th class="num">t1의 차이</th><th class="num">셋 다의 차이</th></tr></thead><tbody>
+<tr><td>K0 − K5</td><td class="num">-3%p <small>[-23, +20]</small></td><td class="num">-3%p <small>[-17, +7]</small></td></tr>
+<tr><td>K0 − K20</td><td class="num">+17%p <small>[+0, +33]</small></td><td class="num">+3%p <small>[-7, +13]</small></td></tr>
+<tr><td>K0 − K60</td><td class="num">+23%p <small>[+3, +43]</small></td><td class="num">+10%p <small>[+0, +23]</small></td></tr>
+<tr><td>K60F − K60</td><td class="num">+23%p <small>[+7, +40]</small></td><td class="num">+17%p <small>[+3, +30]</small></td></tr>
+<tr><td>K60F − K60L</td><td class="num">+23%p <small>[+3, +43]</small></td><td class="num">+17%p <small>[+3, +30]</small></td></tr>
+<tr><td>A0 − K0 (기준선)</td><td class="num">-37%p <small>[-53, -20]</small></td><td class="num">-10%p <small>[-23, +0]</small></td></tr>
+</tbody></table></div>
+
+    <p>한 줄로 줄이면 이렇다. 이 모델에서는 방해 규칙이 많아지면 정해 둔 규칙이 덜 지켜졌고, 정해 둔 규칙을 맨 앞에 두면 그 손해가 대부분 사라졌다.</p>
+
+    <div class="callout agent"><strong>CLAUDE.md를 쓸 때</strong><p>이 결과를 Claude에 그대로 옮기지는 않는다. 다만 작은 모델에서 확인된 방향(규칙이 많아지면 한 규칙이 덜 지켜지고, 앞쪽의 규칙이 더 지켜진다)은 IFScale의 보고와 같은 쪽이다. 정말 중요한 규칙은 짧은 파일의 맨 앞에 두고, 절대 어기면 안 되는 것은 hook에 둔다.</p></div>
+
+    <h3>해석과 한계</h3>
+    <ul>
+      <li><b>범위.</b> 모델 하나(Qwen3-1.7B), 영어 규칙 한 벌, 방해 규칙 한 종류(과제와 무관한 규칙), 작은 함수 과제 30개이다. Claude나 실제 CLAUDE.md로 넓히지 않는다.</li>
+      <li><b>하네스의 차이.</b> 시스템 메시지와 CLAUDE.md를 감싼 문구는 이 실험이 정했다. 실제 Claude Code에는 훨씬 긴 시스템 프롬프트와 도구 정의가 앞에 있다.</li>
+      <li><b>표본.</b> 과제가 30개라 구간이 넓다. K0과 K5, K60과 K60L은 구별되지 않고, K0−K20은 구간이 0에 닿는다. 작은 차이를 읽지 않는다.</li>
+      <li><b>가설의 지위.</b> H1과 H2는 예비 실행을 보고 적었고 본 실행의 새 과제·새 시드에서 같은 방향으로 확인했다. 결과를 보기 전에 방향을 몰랐던 것은 아니다.</li>
+      <li><b>길이와 규칙 수를 가르지 못했다.</b> K60은 K0보다 프롬프트가 6.0배 길다. 어김이 규칙의 수 때문인지 글의 길이 때문인지는 이 설계로 알 수 없다(실험 슬롯 3).</li>
+      <li><b>원인은 모른다.</b> 맨 앞이 가장 잘 지켜지고 과제와 가장 가까운 맨 뒤가 가장 나빴으므로 '가까울수록 잘 지킨다'는 설명은 맞지 않는다. 앞쪽 지시가 더 지켜지는 편향(IFScale의 보고와 같은 방향)이나 목록의 앞부분이 더 눈에 띄는 효과가 후보이지만 이 실험은 둘을 가르지 못한다. 12장의 희석 정리(<a href="ch12.html#thm-dilute">정리 12.2</a>)는 어텐션 식의 항등식이어서 이 행동을 설명하지도 예고하지도 않는다.</li>
+    </ul>
+
+    <details>
+      <summary>사후 분석: 어떻게 어겼나, 셋 다는 독립 곱과 얼마나 다른가 (결과를 본 뒤에 한 것)</summary>
+      <p>t1을 어긴 출력을 유형별로 센 표이다. <b>Purpose:가 첫머리가 아님</b>은 docstring 안에 Purpose:가 있지만 첫 줄이 아니라 뒤에 있는 경우이다. 엄격한 기준(첫머리)과 느슨한 기준(어디든)의 차이를 보인다.</p>
+<div class="table-wrap"><table><thead><tr><th>팔</th><th class="num">지킴</th><th class="num">docstring 없음</th><th class="num">Purpose:가 첫머리가 아님</th><th class="num">Purpose가 없음</th><th class="num">함수 없음·문법 오류</th><th class="num">잘림</th></tr></thead><tbody>
+<tr><td>K0</td><td class="num">11</td><td class="num">0</td><td class="num">6</td><td class="num">13</td><td class="num">0</td><td class="num">0</td></tr>
+<tr><td>K5</td><td class="num">12</td><td class="num">0</td><td class="num">9</td><td class="num">9</td><td class="num">0</td><td class="num">0</td></tr>
+<tr><td>K20</td><td class="num">6</td><td class="num">0</td><td class="num">3</td><td class="num">21</td><td class="num">0</td><td class="num">0</td></tr>
+<tr><td>K60</td><td class="num">4</td><td class="num">4</td><td class="num">0</td><td class="num">22</td><td class="num">0</td><td class="num">0</td></tr>
+<tr><td>K60F</td><td class="num">11</td><td class="num">0</td><td class="num">14</td><td class="num">5</td><td class="num">0</td><td class="num">0</td></tr>
+<tr><td>K60L</td><td class="num">4</td><td class="num">6</td><td class="num">0</td><td class="num">20</td><td class="num">0</td><td class="num">0</td></tr>
+</tbody></table></div>
+      <p>느슨한 기준(모든 함수의 docstring 어디에든 Purpose:가 있음)으로 세면 30개 중 K0 17, K5 21, K20 9, K60 4, K60F 25, K60L 4개이다. 순서는 엄격한 기준과 같고(맨 앞이 가장 높고 가운데와 맨 뒤가 가장 낮음), 맨 앞과 가운데·맨 뒤의 차이는 오히려 더 크다. 맨 앞의 25개는 방해 규칙이 없는 K0의 17개보다도 많다(이 차이의 구간은 구하지 않았다). K20부터는 어김의 대부분이 Purpose:가 아예 없는 경우이다.</p>
+      <p>세 규칙을 모두 지킨 비율을 프레셰 경계와 견주었다. 모든 팔에서 경계 안에 있었다(예상 P3). 실제 값은 독립 곱 근처에서 위아래로 흩어졌고 상한보다는 훨씬 낮았다. 세 규칙을 지키는지는 한 규칙을 지키면 다른 규칙도 지킨다는 식으로 묶여 있지 않다.</p>
+<div class="table-wrap"><table><thead><tr><th>팔</th><th class="num">하한</th><th class="num">실제로 셋 다</th><th class="num">상한</th><th class="num">독립이면</th></tr></thead><tbody>
+<tr><td>K0</td><td class="num">0.00</td><td class="num">0.10</td><td class="num">0.37</td><td class="num">0.15</td></tr>
+<tr><td>K5</td><td class="num">0.00</td><td class="num">0.13</td><td class="num">0.40</td><td class="num">0.20</td></tr>
+<tr><td>K20</td><td class="num">0.00</td><td class="num">0.07</td><td class="num">0.20</td><td class="num">0.04</td></tr>
+<tr><td>K60</td><td class="num">0.00</td><td class="num">0.00</td><td class="num">0.10</td><td class="num">0.00</td></tr>
+<tr><td>K60F</td><td class="num">0.00</td><td class="num">0.17</td><td class="num">0.37</td><td class="num">0.15</td></tr>
+<tr><td>K60L</td><td class="num">0.00</td><td class="num">0.00</td><td class="num">0.00</td><td class="num">0.00</td></tr>
+</tbody></table></div>
+      <p>사후 분석 코드와 출력이다.</p>
+<pre><code>"""post18.py — 18장 사후 분석(결과를 본 뒤에 한 것). 정해 둔 규칙(t1)을 어긴 출력의 유형과, 셋 다 지킨 비율을 프레셰 상한·독립 가정의 곱과 견준다.
+python -X utf8 post18.py   (exp18.py와 같은 폴더에 두고, 실행하는 폴더의 out18_raw.json을 읽는다. -I를 쓰면 exp18을 못 찾는다)"""
+import ast, json
+from collections import Counter
+
+import exp18                                                        # 같은 폴더의 exp18.py: 검사기와 팔의 정의를 그대로 쓴다
+
+R = json.load(open("out18_raw.json", encoding="utf8"))
+ARMS = [a for a in exp18.ARMS if any(r["arm"] == a for r in R)]
+
+
+def kind(r):                                                        # t1을 어긴 이유 하나. 우선순위: 잘림 &gt; 함수 없음 &gt; docstring 없음 &gt; Purpose가 뒤에 있음 &gt; Purpose가 없음
+    if r["t1"]: return "ok"
+    if r["fn"] == 0: return "trunc" if r["trunc"] else "nofn"
+    fs = exp18.funcs(exp18.code_of(r["text"])); ds = [ast.get_docstring(f) for f in fs]
+    if any(d is None for d in ds): return "nodoc"
+    return "late" if any("Purpose:" in d for d in ds) else "nopurpose"
+
+
+def loose(r):                                                       # 느슨한 기준: 모든 함수의 docstring 어디에든 Purpose:가 있다 (첫머리가 아니어도)
+    fs = exp18.funcs(exp18.code_of(r["text"]))
+    return int(bool(fs) and all((ast.get_docstring(f) or "").count("Purpose:") &gt; 0 for f in fs))
+
+
+out = {"types": {}, "frechet": {}, "loose": {}}
+for a in ARMS:
+    rs = [r for r in R if r["arm"] == a]; out["types"][a] = dict(Counter(kind(r) for r in rs))
+    out["loose"][a] = sum(loose(r) for r in rs)
+    p = [sum(r[k] for r in rs) / len(rs) for k in ("t1", "t2", "t3")]; j = sum(r["all"] for r in rs) / len(rs); prod = p[0] * p[1] * p[2]
+    out["frechet"][a] = dict(p=p, joint=j, lower=max(0.0, sum(p) - 2), upper=min(p), prod=prod, holds=max(0.0, sum(p) - 2) - 1e-12 &lt;= j &lt;= min(p) + 1e-12)
+for a in ARMS: print(f"{a:5s} t1 유형", out["types"][a])
+print()
+print("느슨한 기준(어디든 Purpose:)으로 센 수, 30개 중:", out["loose"])
+print()
+for a in ARMS:
+    f = out["frechet"][a]; print(f"{a:5s} t1={f['p'][0]:.3f} t2={f['p'][1]:.3f} t3={f['p'][2]:.3f}  셋 다={f['joint']:.3f}  하한={f['lower']:.3f}  상한={f['upper']:.3f}  독립 곱={f['prod']:.3f}  부등식 {'성립' if f['holds'] else '위반'}")
+json.dump(out, open("out18_post.json", "w", encoding="utf8"), ensure_ascii=False, indent=1)</code></pre>
+<pre><code>A0    t1 유형 {'nodoc': 30}
+D60   t1 유형 {'nodoc': 21, 'nopurpose': 9}
+K0    t1 유형 {'ok': 11, 'late': 6, 'nopurpose': 13}
+K5    t1 유형 {'late': 9, 'ok': 12, 'nopurpose': 9}
+K20   t1 유형 {'nopurpose': 21, 'ok': 6, 'late': 3}
+K60   t1 유형 {'nopurpose': 22, 'ok': 4, 'nodoc': 4}
+K60F  t1 유형 {'ok': 11, 'late': 14, 'nopurpose': 5}
+K60L  t1 유형 {'nopurpose': 20, 'ok': 4, 'nodoc': 6}
+
+느슨한 기준(어디든 Purpose:)으로 센 수, 30개 중: {'A0': 0, 'D60': 0, 'K0': 17, 'K5': 21, 'K20': 9, 'K60': 4, 'K60F': 25, 'K60L': 4}
+
+A0    t1=0.000 t2=0.000 t3=0.000  셋 다=0.000  하한=0.000  상한=0.000  독립 곱=0.000  부등식 성립
+D60   t1=0.000 t2=0.000 t3=0.000  셋 다=0.000  하한=0.000  상한=0.000  독립 곱=0.000  부등식 성립
+K0    t1=0.367 t2=0.600 t3=0.700  셋 다=0.100  하한=0.000  상한=0.367  독립 곱=0.154  부등식 성립
+K5    t1=0.400 t2=0.700 t3=0.700  셋 다=0.133  하한=0.000  상한=0.400  독립 곱=0.196  부등식 성립
+K20   t1=0.200 t2=0.467 t3=0.467  셋 다=0.067  하한=0.000  상한=0.200  독립 곱=0.044  부등식 성립
+K60   t1=0.133 t2=0.100 t3=0.300  셋 다=0.000  하한=0.000  상한=0.100  독립 곱=0.004  부등식 성립
+K60F  t1=0.367 t2=0.700 t3=0.600  셋 다=0.167  하한=0.000  상한=0.367  독립 곱=0.154  부등식 성립
+K60L  t1=0.133 t2=0.000 t3=0.167  셋 다=0.000  하한=0.000  상한=0.000  독립 곱=0.000  부등식 성립</code></pre>
+    </details>
+
+    <h3>이 장에서 돌리지 않은 실험(슬롯)</h3>
+    <p class="slot" data-slot="실험 슬롯 1 · 실제 Claude에서 같은 질문">질문: 실제 Claude Code에서 CLAUDE.md의 다른 규칙을 0, 5, 20, 60개로 늘리면 정해 둔 규칙 하나의 준수율이 어떻게 달라지는가? 설계: 이 장과 같은 과제 30개와 규칙 셋, 비대화형 실행(28장)으로 팔마다 한 번씩. 예산: 8개 팔 × 30개 과제 = 240번 호출이고, 17장에서 잰 첫 요청 입력이 4만 토큰대이므로 입력이 약 1천만 토큰 규모이다(대부분 캐시 읽기). 실행 전에 비용을 합의한다.</p>
+    <p class="slot" data-slot="실험 슬롯 2 · 색인 줄이 열기를 이끄는가">질문: 자동 메모리의 색인 한 줄에 '언제 열어야 하는지'가 있으면 모델이 올바른 주제 파일을 여는 비율이 얼마나 오르는가? 설계: 주제 파일 40개와 각각을 요구하는 과제 40개를 만들고, 색인 줄을 '제목만'과 '열쇠 포함' 두 가지로 써서 올바른 파일을 열었는지 센다. 예산: 로컬 모델이면 한 번에 10분 안팎으로 추정한다.</p>
+    <p class="slot" data-slot="실험 슬롯 3 · 길이와 규칙 수, 같은 영역의 규칙">질문: 어김이 규칙의 수 때문인가 글의 길이 때문인가? 같은 영역의 규칙이나 서로 부딪히는 규칙이면 어떻게 달라지는가? 설계: K60과 토큰 수가 같지만 규칙이 아닌 글(설명문)로 채운 팔을 더하고, 방해 규칙을 과제와 같은 영역의 규칙, 정해 둔 규칙과 모순되는 규칙으로 바꾼 팔을 같은 코드로 돌린다. 예산: 팔이 둘 늘 때마다 한 번에 약 3분이 는다고 추정한다.</p>
   </section>
   <section class="keypoints" id="summary">
     <h2>핵심 정리</h2>
-    <ol><li class="slot" data-slot="요점">집필한 뒤 요점을 정리합니다.</li></ol>
+    <ol>
+      <li>지시 파일(CLAUDE.md, 규칙 파일, 자동 메모리 색인)은 하네스가 붙이고 모델이 따른다. 보증되는 것은 글이 컨텍스트에 들어간다는 데까지이다(<a class="ref" href="#def-instr"></a>).</li>
+      <li>시작할 때는 작업 폴더에서 위로 모은 파일이 루트에서 작업 폴더 순으로 이어 붙고, 아래 폴더의 파일과 <code>paths</code> 규칙은 Claude가 그 파일을 만질 때 올라온다. 덮어쓰지 않고 이어 붙으며 충돌은 모델이 푼다(<a class="ref" href="#thm-concat"></a>).</li>
+      <li>압축하면 시작할 때 올라온 파일만 디스크에서 다시 올라온다. 꼭 남아야 하는 규칙은 루트 CLAUDE.md에 둔다.</li>
+      <li>자동 메모리는 Claude가 쓰고, 시작할 때는 <code>MEMORY.md</code>의 앞 200줄 또는 25KB만 보인다. 한글 줄은 41~42음절을 넘으면 바이트 한도가 먼저 닿는다(<a class="ref" href="#thm-index"></a>).</li>
+      <li>길어지면 비용이 규칙 수에 정비례하고, 모두 지켜질 확률은 빠르게 줄며(<a class="ref" href="#thm-comply"></a>), 충돌할 쌍이 \(k^2\)으로 는다.</li>
+      <li>작은 모델에서 방해 규칙을 0에서 60개로 늘리자 t1이 37%에서 13%로 떨어졌고 규칙의 자리가 맨 앞이냐 맨 뒤냐에 따라 37%와 13%로 갈렸다. 한 모델의 관측이다.</li>
+      <li>반드시 지켜야 하는 것은 hook과 권한에, 긴 절차는 skill에, 한 폴더의 규칙은 그 폴더에 둔다.</li>
+    </ol>
   </section>
+
   <section class="quiz-sec" id="quiz">
     <h2>확인 퀴즈</h2>
-    <p class="slot" data-slot="퀴즈">집필하면서 질문과 해설을 만듭니다.</p>
+    <p class="quiz-score"></p>
+    <div class="quiz">
+      <div class="quiz-q"><p>1. CLAUDE.md의 지시에 대해 하네스가 보증하는 것은?</p><div class="opts">
+        <button class="opt">모델이 그 지시를 반드시 따른다.</button>
+        <button class="opt" data-correct>파일이 올바른 위치에 있고 한도 안이면 그 글이 컨텍스트에 들어간다.</button>
+        <button class="opt">모델이 어기는 호출을 실행 전에 막는다.</button>
+      </div><div class="quiz-exp">18.1절이다. <a class="ref" href="#def-instr"></a>의 구분이다. 붙이는 일은 하네스가, 따르는 일은 모델이 한다. 호출을 막는 것은 실행 길의 hook이나 권한이다. 지시 파일은 읽기 길에만 있다.</div></div>
+      <div class="quiz-q"><p>2. 작업 폴더가 <code>/a/b/c</code>이고 <code>/a/CLAUDE.md</code>, <code>/a/b/CLAUDE.md</code>, <code>/a/b/c/CLAUDE.md</code>, <code>/a/b/c/d/CLAUDE.md</code>, <code>/a/x/CLAUDE.md</code>가 있다. 시작할 때 올라오는 파일과 순서는? (사용자 파일은 제외)</p><div class="opts">
+        <button class="opt" data-correct><code>/a</code>, <code>/a/b</code>, <code>/a/b/c</code></button>
+        <button class="opt"><code>/a/b/c</code>, <code>/a/b</code>, <code>/a</code></button>
+        <button class="opt">다섯 파일 모두</button>
+      </div><div class="quiz-exp">18.2절이다. <a class="ref" href="#thm-concat"></a>이다. 위로 거슬러 모은 파일이 루트에서 작업 폴더 순으로 붙으므로 작업 폴더에 가까운 것이 나중에 읽힌다. <code>/a/b/c/d</code>는 Claude가 그 폴더의 파일을 만질 때 올라오고, 형제 폴더 <code>/a/x</code>는 이 세션과 상관이 없다.</div></div>
+      <div class="quiz-q"><p>3. <code>MEMORY.md</code>의 줄이 모두 한글 50음절이다(개행 포함 151바이트). 바이트 한도가 25,000바이트이면 시작할 때 보이는 줄은?</p><div class="opts">
+        <button class="opt">200줄</button>
+        <button class="opt" data-correct>165줄</button>
+        <button class="opt">83줄</button>
+      </div><div class="quiz-exp">18.3절이다. 식 <a class="ref" href="#eq-cap"></a>이다. \(\lfloor25000/151\rfloor=165\)이다. 200줄은 줄 수 한도만 본 값이고, 83줄은 한글 음절을 6바이트로 센 값이다. 25,600바이트로 보면 169줄이다.</div></div>
+      <div class="quiz-q"><p>4. 한 과제에 규칙 10개가 모두 적용되고 규칙마다 지켜질 확률이 0.95이다. 규칙들이 독립이라면 모두 지켜질 확률은?</p><div class="opts">
+        <button class="opt">0.95</button>
+        <button class="opt" data-correct>약 0.60</button>
+        <button class="opt">0.50</button>
+      </div><div class="quiz-exp">18.4절이다. <a class="ref" href="#thm-comply"></a>이다. 독립이면 \(0.95^{10}=0.599\)이다. 0.95는 어떤 의존에서도 넘지 못하는 상한이고 0.50은 어떤 의존에서도 밑돌지 못하는 하한 \(1-10\times0.05\)이다. 독립은 그 사이의 한 점이다.</div></div>
+      <div class="quiz-q"><p>5. '커밋하기 전에 반드시 린트를 돌려라'를 가장 확실하게 지키게 하는 방법은?</p><div class="opts">
+        <button class="opt">CLAUDE.md에 굵은 글씨로 적는다.</button>
+        <button class="opt">CLAUDE.md를 더 짧게 줄인다.</button>
+        <button class="opt" data-correct>커밋 호출 앞에서 린트를 돌리는 hook을 둔다.</button>
+      </div><div class="quiz-exp">18.4절이다. <a href="ch17.html#thm-guarantee">정리 17.3</a>의 '하네스가 대신 할 수 있는 의무'이다. hook은 이벤트마다 하네스가 실행하므로 모델이 따르는지에 달려 있지 않다. 글을 줄이거나 강조하면 \(q\)가 올라갈 수는 있어도 보증이 되지는 않는다.</div></div>
+      <div class="quiz-q"><p>6. 이 장의 실험에서 규칙 셋을 맨 뒤에 둔 K60L의 t1이 맨 앞에 둔 K60F보다 낮았다. 이를 'Claude에서도 중요한 규칙은 맨 앞에 두어야 한다'로 말해도 되는가?</p><div class="opts">
+        <button class="opt">된다. 어떤 모델에서든 앞쪽 지시가 더 잘 지켜진다.</button>
+        <button class="opt" data-correct>안 된다. 작은 모델 하나와 한 종류의 방해 규칙에서 본 것이므로 방향의 단서일 뿐이다.</button>
+        <button class="opt">안 된다. 자리는 준수율에 영향을 주지 않는다.</button>
+      </div><div class="quiz-exp">18.5절이다. 이 실험은 Qwen3-1.7B 하나와 과제와 무관한 방해 규칙 하나의 종류로 했다. 18.4절의 IFScale도 앞쪽 지시를 더 잘 지키는 편향을 보고했으니 방향은 어긋나지 않지만, Claude에서의 크기는 실험 슬롯 1에서 재야 한다.</div></div>
+    </div>
   </section>
+
   <section class="exercises" id="exercises">
     <h2>연습문제</h2>
-    <p class="slot" data-slot="연습문제">집필하면서 재현 가능한 연습문제를 만듭니다.</p>
+    <div class="prob" id="prob-cap" data-level="1"><p><code>MEMORY.md</code>의 줄이 모두 한글 80음절이다. 25,000바이트 한도에서 시작할 때 보이는 줄 수는? 영어로 150글자인 줄이라면?</p>
+      <details class="sol"><summary>풀이</summary><p>식 <a class="ref" href="#eq-cap"></a>을 쓴다. 한글 80음절은 \(3\times80+1=241\)바이트이므로 \(\lfloor25000/241\rfloor=103\)줄이다. 영어 150글자는 151바이트이므로 \(\lfloor25000/151\rfloor=165\)줄이다. 둘 다 200줄을 채우지 못한다. 같은 내용을 한글로 쓰면 영어보다 보이는 줄이 적다. <code>memload18.py</code>의 <code>capacity(ell, kb)</code>로 확인할 수 있다.</p></details></div>
+    <div class="prob" id="prob-paths" data-level="2"><p>로더의 <code>paths_of</code>는 YAML 목록(<code>- "api/**"</code>)만 읽는다. 문서는 <code>paths</code>를 쉼표로 이은 문자열로 적는 것도 허용한다고 한다. 이 형태도 읽도록 고치고 시험 하나를 더하라.</p>
+      <details class="sol"><summary>풀이</summary><p>frontmatter 안에서 <code>paths:</code> 뒤에 같은 줄에 값이 있으면 쉼표로 쪼개 따옴표를 벗긴다. 예를 들어 <code>m = re.search(r"^paths:\s*(\S.*)$", fm, re.M)</code>가 맞으면 <code>[x.strip().strip('"') for x in m.group(1).split(",")]</code>를 돌려주고, 아니면 기존의 목록 분기로 간다. 시험은 <code>paths: "api/**/*.py, web/**/*.js"</code>인 규칙 파일을 만들고 api 파일과 web 파일을 만졌을 때 둘 다 올라오고 README를 만지면 올라오지 않음을 확인하면 된다. 문서가 말하지 않는 꼴(따옴표 없는 문자열, 중괄호 확장)은 어떻게 다룰지 코드 주석에 적어 두라.</p></details></div>
+    <div class="prob" id="prob-frechet" data-level="2"><p>한 과제에 규칙 셋이 적용되고 지켜질 확률이 0.9, 0.8, 0.95이다. (1) 모두 지켜질 확률이 가질 수 있는 범위를 구하라. (2) 독립일 때의 값은? (3) 하한이 나오는 의존의 모양을 말하라.</p>
+      <details class="sol"><summary>풀이</summary><p>(1) <a class="ref" href="#thm-comply"></a>에서 하한은 \(\max(0,\,1-0.1-0.2-0.05)=0.65\), 상한은 \(\min=0.8\)이다. 범위는 \([0.65,\,0.8]\)이다. (2) \(0.9\times0.8\times0.95=0.684\)이다. (3) 하한은 어기는 사건이 서로 겹치지 않을 때, 곧 한 번에 한 규칙만 어기는 경우이다. 상한은 규칙을 어기는 사건이 가장 어려운 규칙의 어김 안에 모두 들어갈 때, 곧 어느 한 규칙을 지키면 나머지도 지키는 경우이다. 실험의 \(t1\), \(t2\), \(t3\)는 같은 출력에서 나오므로 어느 쪽에 가까운지는 재 보아야 한다(18.5절 사후 분석).</p></details></div>
+    <div class="prob" id="prob-place" data-level="2"><p>600토큰짜리 api 전용 규칙이 있다. 요청 60번짜리 세션에서 필요한 세션이 30%이고, 필요하면 5번째 요청부터 올라온다고 하자. \(\pi_w=1.25\), \(\pi_r=0.05\). 루트 CLAUDE.md에 둘 때와 api 폴더의 CLAUDE.md에 둘 때의 기대 입력 비용을 비교하라(설명 없이 위치가 조건이므로 올리는 비용만 센다).</p>
+      <details class="sol"><summary>풀이</summary><p>루트에 두면 모든 요청에 실리므로 <a href="ch17.html#thm-prefix">정리 17.2</a>의 4번으로 \(600\times(1.25+59\times0.05)=600\times4.2=2520\)이다. 폴더에 두면 필요한 30%의 세션에서만 5번째 요청부터 올라오므로 \(0.3\times600\times(1.25+55\times0.05)=0.3\times600\times4.0=720\)이다. 약 3.5배 싸다. 이 계산은 필요한 때 하네스가 확실히 올려 준다고 가정한다. 규칙이 필요한 세션인데 api 파일을 만지지 않는 경우(조건과 필요가 어긋나는 경우)는 따로 세어야 한다.</p></details></div>
+    <div class="prob" id="prob-rerun" data-level="3"><p><code>exp18.py</code>의 방해 규칙 60개를 정해 둔 규칙과 같은 영역(파이썬 코드 스타일)의 규칙으로 바꾸어 K60을 다시 재라. 돌리기 전에 t1이 오를지 내릴지와 까닭을 한 줄로 적어라. 결과를 보고 18.5절의 방해 규칙(무관한 규칙)과 견주어 무엇이 다른지 말하라.</p>
+      <details class="sol"><summary>풀이</summary><p>정답은 없고 방법이 있다. 규칙 60개를 파이썬 스타일 규칙(이름 짓기, import 순서, 문자열 따옴표 등)으로 바꾸면 이번에는 규칙 일부가 과제에 적용되어 모델이 지켜야 할 규칙이 늘고, t1과 경쟁한다. 가설을 먼저 적고(예: 같은 영역이라 더 크게 흔들린다) 같은 시드와 과제로 돌린다. 비교할 때 두 가지를 조심한다. 방해 규칙이 적용되는 만큼 그 규칙의 준수도 따로 검사하지 않으면 '지켜지지 않았다'가 방해인지 단순한 어김인지 구별할 수 없다. 또 같은 영역의 규칙이 t1과 직접 부딪히면(예: 'docstring은 한 줄로') 방해가 아니라 충돌을 재는 것이다. 이 문제는 이 장의 실험 슬롯 3의 작은 버전이다.</p></details></div>
   </section>
 </main>
 </body>
