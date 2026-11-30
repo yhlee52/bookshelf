@@ -7,6 +7,7 @@
    importance      — 중요도 표집의 제안 분포와 가중치 쏠림
    likelihood      — 로그 가능도 곡선, 곡률과 피셔 정보, 최대 가능도 추정값의 퍼짐
    beta-update     — 베타-베르누이 갱신: 사전과 가능도가 사후로, MAP·사후 평균·신용 구간
+   kl-fit          — 두 봉우리 분포에 정규 분포 맞추기: 정방향 KL은 덮고 역방향 KL은 하나를 고른다
    ========================================================================== */
 (function () {
   "use strict";
@@ -1218,6 +1219,151 @@
       ]);
       // 처음 화면은 본문 예제와 같은 열 번(앞면 3, 뒷면 7)이다. 이후 '참값에서 던지기'는 시드를 고정한 난수를 쓴다.
       st.seq = [0, 0, 1, 0, 1, 0, 0, 0, 1, 0];
+      update();
+    },
+  });
+
+  /* ------------------------------------------------------------ 정방향 KL과 역방향 KL (kl-fit) */
+  // <kl-lib>
+  // 11장: 목표 p = w·N(−d/2, 1) + (1−w)·N(d/2, 1)에 정규 분포 q = N(m, s²)를 맞춘다.
+  //   정방향 KL(p‖q): 닫힌 꼴 해가 있다. m = E_p[X], s² = Var_p(X) (모멘트 맞춤).
+  //   역방향 KL(q‖p): 닫힌 꼴이 없어 (m, ln s)에서 패턴 탐색으로 시작점 가까운 국소 최솟값을 찾는다.
+  // 적분은 z ∈ [−8, 8]을 0.05 간격으로 나눠 정규 밀도로 가중한 합이다 (x = m + s·z).
+  const KL_NODES = (function () {
+    const z = [], wt = [];
+    let tot = 0;
+    for (let i = 0; i <= 320; i++) { const v = -8 + 0.05 * i, g = Math.exp(-0.5 * v * v); z.push(v); wt.push(g); tot += g; }
+    return { z, w: wt.map((g) => g / tot) };
+  })();
+  function klLogP(x, d, w) {
+    const a = Math.log(w) - 0.5 * (x + d / 2) * (x + d / 2), b = Math.log(1 - w) - 0.5 * (x - d / 2) * (x - d / 2), mx = Math.max(a, b);
+    return mx + Math.log(Math.exp(a - mx) + Math.exp(b - mx)) - 0.5 * Math.log(2 * Math.PI);
+  }
+  function klMoments(d, w) { return { mean: (d * (1 - 2 * w)) / 2, vari: 1 + w * (1 - w) * d * d }; }
+  function klEntropyP(d, w) {
+    const lo = -d / 2 - 12, hi = d / 2 + 12, h = 0.02, n = Math.round((hi - lo) / h);
+    let s = 0;
+    for (let i = 0; i <= n; i++) { const lp = klLogP(lo + i * h, d, w); s -= Math.exp(lp) * lp * h; }
+    return s;
+  }
+  // KL(p‖q) = −H(p) + ln s + ½ ln 2π + (Var_p + (E_p − m)²)/(2s²)
+  function klForward(m, s, d, w, Hp) {
+    const mo = klMoments(d, w);
+    return -Hp + Math.log(s) + 0.5 * Math.log(2 * Math.PI) + (mo.vari + (mo.mean - m) * (mo.mean - m)) / (2 * s * s);
+  }
+  // KL(q‖p) = −½ ln(2πe s²) − E_q[ln p(X)]
+  function klReverse(m, s, d, w) {
+    let acc = 0;
+    for (let i = 0; i < KL_NODES.z.length; i++) acc += KL_NODES.w[i] * klLogP(m + s * KL_NODES.z[i], d, w);
+    return -0.5 * Math.log(2 * Math.PI * Math.E * s * s) - acc;
+  }
+  function klFitForward(d, w) { const mo = klMoments(d, w); return { m: mo.mean, s: Math.sqrt(mo.vari) }; }
+  // 주어진 m에서 s를 최적화한 정방향·역방향 KL (프로파일)
+  function klProfileForward(m, d, w, Hp) {
+    const mo = klMoments(d, w), s2 = mo.vari + (mo.mean - m) * (mo.mean - m);
+    return klForward(m, Math.sqrt(s2), d, w, Hp);
+  }
+  function klProfileReverse(m, d, w) {
+    const N = 28, u0 = Math.log(0.25), u1 = Math.log(14);
+    let best = 0, fb = Infinity;
+    const val = (u) => klReverse(m, Math.exp(u), d, w);
+    for (let i = 0; i <= N; i++) { const f = val(u0 + ((u1 - u0) * i) / N); if (f < fb) { fb = f; best = i; } }
+    let lo = u0 + ((u1 - u0) * Math.max(0, best - 1)) / N, hi = u0 + ((u1 - u0) * Math.min(N, best + 1)) / N;
+    const g = (Math.sqrt(5) - 1) / 2;
+    let a = hi - g * (hi - lo), b = lo + g * (hi - lo), fa = val(a), fbb = val(b);
+    for (let i = 0; i < 40; i++) {
+      if (fa < fbb) { hi = b; b = a; fbb = fa; a = hi - g * (hi - lo); fa = val(a); }
+      else { lo = a; a = b; fa = fbb; b = lo + g * (hi - lo); fbb = val(b); }
+    }
+    const u = 0.5 * (lo + hi);
+    return { s: Math.exp(u), v: val(u) };
+  }
+  function klFitReverse(d, w, m0, s0 = 1) {
+    const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
+    let m = m0, u = Math.log(s0), f = klReverse(m, s0, d, w), sm = 0.8, su = 0.4;
+    for (let it = 0; it < 800 && sm > 1e-9; it++) {
+      let moved = false;
+      for (const [dm, du] of dirs) {
+        const m2 = m + sm * dm, u2 = u + su * du, f2 = klReverse(m2, Math.exp(u2), d, w);
+        if (f2 < f - 1e-14) { m = m2; u = u2; f = f2; moved = true; break; }
+      }
+      if (!moved) { sm *= 0.5; su *= 0.5; }
+    }
+    return { m, s: Math.exp(u), v: f };
+  }
+  // </kl-lib>
+
+  Lab.register({
+    id: "kl-fit", field: "math", thumb: "curve", layout: "stack",
+    title: "정방향 KL과 역방향 KL — 정규 분포가 두 봉우리를 맞추는 두 방식",
+    desc: "두 봉우리를 가진 분포 p에 정규 분포 q = N(m, s²) 하나를 맞춥니다. 정방향 KL(p‖q)를 줄이면 q가 두 봉우리를 모두 덮는 넓은 정규 분포(평균과 분산을 p와 같게)가 되고, 역방향 KL(q‖p)를 줄이면 q가 한 봉우리에 자리를 잡습니다. 봉우리 사이의 간격과 비중을 바꾸며 두 해와 두 KL 값, 평균 m에 따른 KL 곡선을 비교합니다.",
+    tags: ["KL 발산", "정방향 KL", "역방향 KL", "변분 추론"],
+    note: "해볼 것: ① 기본값(간격 6, 비중 0.5)에서 정방향 해는 N(0, 10)으로 p의 평균과 분산(1 + 6²/4 = 10)을 그대로 따라가고, 역방향 해는 한 봉우리(m ≈ ∓2.98, s ≈ 1.02)에 앉습니다. 같은 q를 반대 방향 KL로 재면 값이 크게 나빠집니다(정방향 해의 KL(q‖p) 0.94, 역방향 해의 KL(p‖q) 7.86). ② 비중 0.5에서 간격을 0부터 늘려 보세요. 간격이 4.9보다 작으면 역방향 곡선(아래 그림)의 골짜기가 가운데 하나뿐이라 두 방향의 해가 모두 가운데의 넓은 정규 분포입니다. 4.9를 넘으면 봉우리 근처에 골짜기가 둘 생기고, 5.6부터는 그쪽이 가운데보다 깊어집니다. 정방향 곡선은 언제나 골짜기가 하나입니다. ③ 간격 6에서 시작점을 '정방향 해'(p의 평균과 분산을 가진 넓은 정규 분포)로 바꾸면 역방향 탐색이 가운데 골짜기(s ≈ 2.74, KL 0.84)에 갇히고, 봉우리에서 시작하면 더 낮은 0.69에 닿습니다. ④ 비중을 0.3으로 바꾸면 두 봉우리의 역방향 KL이 달라집니다(0.35와 1.20). ⑤ 간격이 아주 크면 한 봉우리를 고른 역방향 최솟값이 −ln(그 봉우리의 비중)에 가까워집니다(0.5이면 ln 2 = 0.693). 적분은 격자로 계산한 값이고 역방향 해는 패턴 탐색이 시작점에서 가까운 골짜기로 내려가 멈춘 값입니다.",
+    mount(S) {
+      const st = { d: 6, w: 0.5, show: "both", start: "left" };
+      const fmt = (v) => VZ.fmt(Math.abs(v) < 1e-6 ? 0 : v, 3), f2 = (v) => Math.max(0, v).toFixed(3);
+      let M = null;   // 계산 결과 캐시
+      function compute() {
+        const { d, w } = st, Hp = klEntropyP(d, w), mo = klMoments(d, w);
+        // 봉우리에서 시작하면 폭 1로, '가운데'는 정방향 해(평균 m, 폭 √분산)에서 시작한다
+        const fw = klFitForward(d, w), rv = st.start === "center" ? klFitReverse(d, w, fw.m, fw.s) : klFitReverse(d, w, st.start === "left" ? -d / 2 : d / 2, 1);
+        const half = d / 2 + 4.5, ms = [];
+        for (let i = 0; i <= 72; i++) ms.push(-half + (2 * half * i) / 72);
+        const pf = ms.map((m) => [m, klProfileForward(m, d, w, Hp)]);
+        const pr = ms.map((m) => [m, klProfileReverse(m, d, w).v]);
+        M = { d, w, Hp, mo, fw, rv, half, pf, pr, fwKL: [klForward(fw.m, fw.s, d, w, Hp), klReverse(fw.m, fw.s, d, w)], rvKL: [klReverse(rv.m, rv.s, d, w), klForward(rv.m, rv.s, d, w, Hp)] };
+      }
+      const cv = S.canvas({ aspect: 0.95, minHeight: 400, maxHeight: 640 }, (ctx, w, h) => {
+        if (!M) return;
+        const P = VZ.palette();
+        const top = { x: 0, y: 0, w, h: Math.round(h * 0.58) }, bot = { x: 0, y: Math.round(h * 0.58), w, h: h - Math.round(h * 0.58) };
+        const grid = VZ.linspace(-M.half, M.half, 361);
+        const gauss = (x, m, s) => Math.exp(-0.5 * ((x - m) / s) ** 2) / (s * Math.sqrt(2 * Math.PI));
+        const pd = grid.map((x) => [x, Math.exp(klLogP(x, M.d, M.w))]);
+        const series = [{ type: "line", data: pd, color: P.dim, width: 2, fill: VZ.alpha(P.dim, 0.22) }];
+        const peaks = [Math.max(...pd.map((p) => p[1]))];
+        if (st.show !== "rev") { series.push({ type: "line", data: grid.map((x) => [x, gauss(x, M.fw.m, M.fw.s)]), color: P.accent, width: 2.6 }); peaks.push(1 / (M.fw.s * Math.sqrt(2 * Math.PI))); }
+        if (st.show !== "fwd") { series.push({ type: "line", data: grid.map((x) => [x, gauss(x, M.rv.m, M.rv.s)]), color: P.accent2, width: 2.6 }); peaks.push(1 / (M.rv.s * Math.sqrt(2 * Math.PI))); }
+        VZ.chart(ctx, top, { x: [-M.half, M.half], y: [0, 1.15 * Math.max(...peaks)], margin: { l: 40 }, xLabel: "x", yFmt: (v) => String(Number(v.toPrecision(2))), title: "목표 p(회색)와 정규 q", series });
+        // 아래: 평균 m에 따른 KL (각 m에서 s는 최적)
+        const cap = 3.2;
+        const clip = (a) => a.map(([m, v]) => [m, Math.min(Math.max(v, 0), cap)]);
+        const s2 = [];
+        const vl = [];
+        if (st.show !== "rev") { s2.push({ type: "line", data: clip(M.pf), color: P.accent, width: 2.4 }); vl.push({ x: M.fw.m, color: P.accent, dash: [2, 3], width: 1.4 }); }
+        if (st.show !== "fwd") { s2.push({ type: "line", data: clip(M.pr), color: P.accent2, width: 2.4 }); vl.push({ x: M.rv.m, color: P.accent2, dash: [2, 3], width: 1.4 }); }
+        VZ.chart(ctx, bot, { x: [-M.half, M.half], y: [0, cap], margin: { l: 40 }, xLabel: "q의 평균 m", yFmt: (v) => String(Number(v.toPrecision(2))), title: "m에 따른 KL (s는 매번 최적)", series: s2, vlines: vl });
+      });
+      const set = S.stats([
+        { k: "p", label: "p의 평균 | 표준편차" },
+        { k: "fw", label: "정방향 해 q: m | s" },
+        { k: "fwkl", label: "정방향 해에서 KL(p‖q) | KL(q‖p)" },
+        { k: "rv", label: "역방향 해 q: m | s" },
+        { k: "rvkl", label: "역방향 해에서 KL(q‖p) | KL(p‖q)" },
+        { k: "where", label: "역방향 해가 선 곳 | 그 봉우리의 −ln(비중)" },
+      ]);
+      function update() {
+        compute();
+        const { mo, fw, rv } = M;
+        set("p", fmt(mo.mean) + " | " + fmt(Math.sqrt(mo.vari)));
+        set("fw", fmt(fw.m) + " | " + fmt(fw.s) + " <small>(= p의 평균 | 표준편차)</small>");
+        set("fwkl", f2(M.fwKL[0]) + " | " + f2(M.fwKL[1]));
+        set("rv", fmt(rv.m) + " | " + fmt(rv.s));
+        set("rvkl", f2(M.rvKL[0]) + " | " + f2(M.rvKL[1]));
+        const mid = Math.abs(rv.m - mo.mean) < 0.25;
+        const left = rv.m < mo.mean;
+        set("where", mid ? "두 봉우리 사이의 가운데 | —" : (left ? "왼쪽 봉우리" : "오른쪽 봉우리") + " | " + f2(-Math.log(left ? M.w : 1 - M.w)));
+        cv.redraw();
+      }
+      S.range({ label: "봉우리 사이의 간격 d", min: 0, max: 10, step: 0.25, value: st.d, fmt: (v) => v.toFixed(2), onInput: (v) => { st.d = v; update(); } });
+      S.range({ label: "왼쪽 봉우리의 비중 w", min: 0.1, max: 0.9, step: 0.05, value: st.w, fmt: (v) => v.toFixed(2), onInput: (v) => { st.w = v; update(); } });
+      S.seg({ label: "보기", options: [["both", "둘 다"], ["fwd", "정방향"], ["rev", "역방향"]], value: st.show, onChange: (v) => { st.show = v; update(); } });
+      S.seg({ label: "역방향 탐색 시작점", options: [["left", "왼쪽 봉우리"], ["center", "정방향 해"], ["right", "오른쪽 봉우리"]], value: st.start, onChange: (v) => { st.start = v; update(); } });
+      S.legend([
+        { label: "목표 p (두 정규의 혼합)", color: (p) => p.dim },
+        { label: "정방향 KL(p‖q) 최소의 q", color: (p) => p.accent },
+        { label: "역방향 KL(q‖p) 최소의 q", color: (p) => p.accent2 },
+      ]);
       update();
     },
   });
